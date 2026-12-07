@@ -1,0 +1,70 @@
+// Checks the order suggestion against issue #6's acceptance criteria.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { dayOfYear, plan, type Item, type PlanSettings } from "./cover.ts";
+import { suggest, whyLine } from "./explain.ts";
+
+const DATA_DATE = new Date(Date.UTC(2026, 11, 7));
+const S: PlanSettings = { leadTimeWeeks: 19, safetyWeeks: 10, orderCoverWeeks: 13, dataDate: DATA_DATE };
+
+// Made-up item selling exactly `perWeek` a week (0% growth), price 20, cost 5.
+function steady(perWeek: number, over: Partial<Item> = {}): Item {
+  const qty26 = (perWeek * 52 * dayOfYear(DATA_DATE)) / 365;
+  return {
+    code: "T", name: "Sample", vendor: "V",
+    qty23: 0, qty24: 0, qty25: 0, qty26, sales26: qty26 * 20,
+    stockQty: 0, unitCost: 5, stockValue: 0, salesCostMtd: 0, salesCost90: 100,
+    ...over,
+  };
+}
+
+test("why line matches the issue example: 42 wks × 42/wk = 1,764 − 0 − 0 = 1,764", () => {
+  const p = plan(steady(42), S);
+  assert.equal(
+    whyLine(p, S),
+    "19 wks lead + 10 wks safety + 13 wks order cover = 42 wks × 42/wk ≈ 1,764 − 0 stock − 0 on order = 1,764",
+  );
+});
+
+test("why line adds up to the suggested quantity, with stock and on order", () => {
+  const p = plan(steady(10, { stockQty: 50 }), S, 30);
+  assert.equal(p.suggestedQty, 340);
+  assert.match(whyLine(p, S), /≈ 420 − 50 stock − 30 on order = 340$/);
+});
+
+test("order now: quantity, value at cost, weeks late, weeks out of stock and sales at risk", () => {
+  const s = suggest(plan(steady(10, { stockQty: 50 }), S), S);
+  assert.equal(s.kind, "order");
+  if (s.kind !== "order") return;
+  assert.equal(s.qty, 370);
+  assert.equal(s.value, 370 * 5);
+  assert.deepEqual(s.when, { now: true, weeksLate: 24 });
+  assert.ok(s.risk);
+  assert.ok(Math.abs(s.risk.weeksOutOfStock - 14) < 1e-9);
+  assert.ok(Math.abs(s.risk.salesAtRisk - 14 * 10 * 20) < 1e-6);
+});
+
+test("order by a date: no risk shown, the last order date is given", () => {
+  const s = suggest(plan(steady(10, { stockQty: 380 }), S), S);
+  assert.equal(s.kind, "order");
+  if (s.kind !== "order") return;
+  assert.equal(s.when.now, false);
+  if (!s.when.now) assert.equal(s.when.date.toISOString().slice(0, 10), "2027-02-08"); // + 9 weeks
+  assert.equal(s.risk, null);
+  assert.equal(s.qty, 40);
+});
+
+test("enough stock for the whole target: nothing to order yet, the reason says so", () => {
+  const s = suggest(plan(steady(10, { stockQty: 500 }), S), S);
+  assert.equal(s.kind, "order");
+  if (s.kind !== "order") return;
+  assert.equal(s.qty, 0);
+  assert.match(s.why, /= -80 \(nothing to order yet\)$/);
+});
+
+test("liquidate and no-demand items get no order, with a reason", () => {
+  const liq = suggest(plan(steady(10, { stockQty: 80, salesCost90: 0 }), S), S);
+  assert.equal(liq.kind, "none");
+  const none = suggest(plan(steady(0, { stockQty: 0, salesCost90: 0 }), S), S);
+  assert.equal(none.kind, "none");
+});

@@ -172,3 +172,59 @@ export function resetSettings() {
 export function useSettings(): AppSettings {
   return useSyncExternalStore(settingsStore.subscribe, settingsStore.get, () => DEFAULT_APP_SETTINGS);
 }
+
+// ---------- draft orders (issue #6 adds lines, issue #7 builds the order) ----------
+
+const KEY_DRAFTS = "orders:drafts";
+
+export type DraftLine = {
+  code: string;
+  name: string;
+  /** Suggested quantity when the line was added; editable in the draft order. */
+  qty: number;
+  unitCost: number;
+};
+
+/** Vendor name → row key → line. */
+export type Drafts = Record<string, Record<string, DraftLine>>;
+
+const NO_DRAFTS: Drafts = {};
+
+const draftStore = createStore<Drafts>(NO_DRAFTS, () => {
+  try {
+    const saved = localStorage.getItem(KEY_DRAFTS);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === "object") draftStore.set(parsed);
+    }
+  } catch {
+    // Broken saved drafts: start empty.
+  }
+});
+
+function saveDrafts(next: Drafts) {
+  draftStore.set(next);
+  try {
+    localStorage.setItem(KEY_DRAFTS, JSON.stringify(next));
+  } catch {
+    // Storage full or blocked: the draft still works until the page is closed.
+  }
+}
+
+export function addToDraft(vendor: string, key: string, line: DraftLine) {
+  const all = draftStore.get();
+  saveDrafts({ ...all, [vendor]: { ...all[vendor], [key]: line } });
+}
+
+export function removeFromDraft(vendor: string, key: string) {
+  const all = draftStore.get();
+  const lines = { ...all[vendor] };
+  delete lines[key];
+  const next = { ...all, [vendor]: lines };
+  if (Object.keys(lines).length === 0) delete next[vendor];
+  saveDrafts(next);
+}
+
+export function useDrafts(): Drafts {
+  return useSyncExternalStore(draftStore.subscribe, draftStore.get, () => NO_DRAFTS);
+}
