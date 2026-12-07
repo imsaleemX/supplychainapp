@@ -14,7 +14,6 @@ import {
   lineId,
   lineValue,
   matchOpenOrders,
-  onOrderByKey,
   orderTotal,
   parseOrders,
   parseQty,
@@ -143,6 +142,13 @@ test("sheet names follow Excel's rules", () => {
 
 // ---------- issue #8: open orders ----------
 
+/** Open orders per row key, when every line's row still exists. */
+const onOrderByKey = (orders: Parameters<typeof matchOpenOrders>[1]) =>
+  matchOpenOrders(
+    orders.flatMap((o) => o.lines.map((l) => ({ key: l.key, code: "", vendor: o.vendor, name: l.name }))),
+    orders,
+  ).onOrder;
+
 const openOrder = (id: string, eta: string, qty: number, status: "open" | "received" = "open") => ({
   id, vendor: "Vendor A", placedDate: "2026-12-07", leadTimeWeeks: 19, eta, status,
   lines: [{ key: "k-now", code: "C-now", name: "now", qty, unitCost: 5 }],
@@ -207,14 +213,17 @@ test("overdue days are right across the new year", () => {
 
 test("an order still counts after the item or vendor is renamed (matched by item code)", () => {
   const order = { ...openOrder("o1", "2027-04-19", 100), lines: [{ key: "Old vendor\u0000C-1\u0000Old name", code: "C-1", name: "Old name", qty: 100, unitCost: 5 }] };
-  const { onOrder, unmatched } = matchOpenOrders([{ key: "New vendor\u0000C-1\u0000New name", code: "C-1" }], [order]);
-  assert.equal(onOrder.get("New vendor\u0000C-1\u0000New name")!.qty, 100);
-  assert.equal(unmatched.size, 0);
+  // Item renamed (same vendor) or vendor renamed (same item name): still matched by code.
+  const renamedItem = matchOpenOrders([{ key: "Vendor A\u0000C-1\u0000New name", code: "C-1", vendor: "Vendor A", name: "New name" }], [order]);
+  assert.equal(renamedItem.onOrder.get("Vendor A\u0000C-1\u0000New name")!.qty, 100);
+  assert.equal(renamedItem.unmatched.size, 0);
+  const renamedVendor = matchOpenOrders([{ key: "New vendor\u0000C-1\u0000Old name", code: "C-1", vendor: "New vendor", name: "Old name" }], [order]);
+  assert.equal(renamedVendor.onOrder.get("New vendor\u0000C-1\u0000Old name")!.qty, 100);
 });
 
 test("order lines that match no item are reported, not silently dropped", () => {
   const order = { ...openOrder("o1", "2027-04-19", 100), lines: [{ key: "gone", code: "", name: "Gone", qty: 100, unitCost: 5 }] };
-  const { onOrder, unmatched } = matchOpenOrders([{ key: "other", code: "C-2" }], [order]);
+  const { onOrder, unmatched } = matchOpenOrders([{ key: "other", code: "C-2", vendor: "Vendor A", name: "Other" }], [order]);
   assert.equal(onOrder.size, 0);
   assert.deepEqual([...unmatched], [lineId("o1", "gone")]);
 });
@@ -225,4 +234,28 @@ test("summariseVendors counts an order placed before a rename", () => {
   const { onOrder } = openOrdersFor(items, [order]);
   const v = summariseVendors(items, DEFAULT_APP_SETTINGS, DATE, onOrder).vendors[0];
   assert.equal(v.items[0].plan.suggestedQty, 70); // 420 − 50 − 300
+});
+
+test("the item-code match is never used when it could pick the wrong item", () => {
+  const line = (key: string, code: string, name: string, qty: number) => ({ key, code, name, qty, unitCost: 5 });
+  // A different vendor's item with the same code: not matched, flagged instead.
+  const fromA = { ...openOrder("oA", "2027-04-19", 100), vendor: "Vendor A", lines: [line("A\u0000100\u0000Gone item", "100", "Gone item", 100)] };
+  const otherVendor = matchOpenOrders([{ key: "B\u0000100\u0000Other item", code: "100", vendor: "Vendor B", name: "Other item" }], [fromA]);
+  assert.equal(otherVendor.onOrder.size, 0);
+  assert.equal(otherVendor.unmatched.size, 1);
+
+  // Two items share code C-5 and "Widget blue" was renamed: its order is not moved to "Widget red".
+  const rows = [
+    { key: "A\u0000C-5\u0000Widget red", code: "C-5", vendor: "Vendor A", name: "Widget red" },
+    { key: "A\u0000C-5\u0000Widget navy", code: "C-5", vendor: "Vendor A", name: "Widget navy" },
+  ];
+  const order = {
+    ...openOrder("o2", "2027-04-19", 0),
+    vendor: "Vendor A",
+    lines: [line("A\u0000C-5\u0000Widget red", "C-5", "Widget red", 10), line("A\u0000C-5\u0000Widget blue", "C-5", "Widget blue", 20)],
+  };
+  const shared = matchOpenOrders(rows, [order]);
+  assert.equal(shared.onOrder.get("A\u0000C-5\u0000Widget red")!.qty, 10); // only its own line
+  assert.equal(shared.onOrder.has("A\u0000C-5\u0000Widget navy"), false);
+  assert.deepEqual([...shared.unmatched], [lineId("o2", "A\u0000C-5\u0000Widget blue")]);
 });

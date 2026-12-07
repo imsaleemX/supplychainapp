@@ -32,7 +32,7 @@ export type Arrival = { qty: number; eta: string };
 export type OnOrder = Map<string, { qty: number; eta: string; arrivals?: Arrival[] }>;
 
 /** An item row in the current data: its unique key and its item code. */
-export type OrderRow = { key: string; code: string };
+export type OrderRow = { key: string; code: string; vendor: string; name: string };
 
 /** Id of one order line, for flagging lines that match no item. */
 export const lineId = (orderId: string, lineKey: string) => `${orderId}\u0000${lineKey}`;
@@ -40,22 +40,31 @@ export const lineId = (orderId: string, lineKey: string) => `${orderId}\u0000${l
 /**
  * Matches the open (not yet received) order lines to the item rows of the
  * current data. These quantities count as stock already coming.
- * A line matches its row by row key (vendor + code + name); if the item or
- * vendor was renamed in a later upload, it matches by item code instead.
- * Lines that match nothing are returned in `unmatched`, so they can be flagged
- * instead of silently not counting.
+ * A line matches its row by row key (vendor + code + name). If the item or the
+ * vendor was renamed in a later upload, it matches by item code instead, but
+ * only when that is safe: the code belongs to exactly one item in the data,
+ * and that item still has the same vendor or the same name as the order line.
+ * Anything else is returned in `unmatched`, so it can be flagged instead of
+ * being counted against the wrong item or silently not counted.
  */
 export function matchOpenOrders(rows: OrderRow[], orders: Order[]): { onOrder: OnOrder; unmatched: Set<string> } {
   const keys = new Set(rows.map((r) => r.key));
-  const byCode = new Map<string, string>();
-  for (const r of rows) if (r.code && !byCode.has(r.code)) byCode.set(r.code, r.key);
+  // Item codes that appear exactly once in the data (shared codes are never used to match).
+  const codeCount = new Map<string, number>();
+  for (const r of rows) if (r.code) codeCount.set(r.code, (codeCount.get(r.code) ?? 0) + 1);
+  const byCode = new Map<string, OrderRow>();
+  for (const r of rows) if (r.code && codeCount.get(r.code) === 1) byCode.set(r.code, r);
+  const byCodeSafely = (vendor: string, l: OrderLine) => {
+    const row = l.code ? byCode.get(l.code) : undefined;
+    return row && (row.vendor === vendor || row.name === l.name) ? row.key : undefined;
+  };
 
   const onOrder: OnOrder = new Map();
   const unmatched = new Set<string>();
   for (const o of orders) {
     if (o.status !== "open") continue;
     for (const l of o.lines) {
-      const key = keys.has(l.key) ? l.key : l.code ? byCode.get(l.code) : undefined;
+      const key = keys.has(l.key) ? l.key : byCodeSafely(o.vendor, l);
       if (!key) {
         unmatched.add(lineId(o.id, l.key));
         continue;
@@ -71,12 +80,6 @@ export function matchOpenOrders(rows: OrderRow[], orders: Order[]): { onOrder: O
     }
   }
   return { onOrder, unmatched };
-}
-
-/** Open orders per row key, assuming every line's row still exists (used in tests). */
-export function onOrderByKey(orders: Order[]): OnOrder {
-  const rows = orders.flatMap((o) => o.lines.map((l) => ({ key: l.key, code: "" })));
-  return matchOpenOrders(rows, orders).onOrder;
 }
 
 /** Days an open order is past its ETA (0 when not late or already received). */
