@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   analyse,
@@ -10,7 +11,8 @@ import {
   type Settings,
   type Status,
 } from "@/lib/cover";
-import { clearUpload, uploadExcel, useData } from "@/lib/store";
+import { leadTimeFor } from "@/lib/settings";
+import { clearUpload, uploadExcel, useData, useSettings } from "@/lib/store";
 
 const STORE_SETTINGS = "cover-dashboard:settings";
 const PAGE_SIZE = 100;
@@ -49,6 +51,8 @@ export default function Dashboard() {
   const source = data.status === "ready" ? data.meta.label : "";
   const error = data.status !== "loading" ? (data.error ?? "") : "";
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  // Lead time comes from each vendor's country in Settings, like the rest of the app.
+  const appSettings = useSettings();
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   const [search, setSearch] = useState("");
@@ -77,8 +81,11 @@ export default function Dashboard() {
   }, [settings, settingsLoaded]);
 
   const analysed = useMemo(
-    () => (items ?? []).map((i) => analyse(i, settings)),
-    [items, settings],
+    () =>
+      (items ?? []).map((i) =>
+        analyse(i, { ...settings, leadTimeWeeks: leadTimeFor(i.vendor, appSettings).weeks }),
+      ),
+    [items, settings, appSettings],
   );
 
   const counts = useMemo(() => {
@@ -187,7 +194,7 @@ export default function Dashboard() {
           <p className="text-xs font-semibold uppercase tracking-widest text-violet-700">
             Commercial intelligence
           </p>
-          <h1 className="mt-1 text-2xl font-bold text-zinc-900">Stock cover & replenishment</h1>
+          <h1 className="mt-1 text-2xl font-bold text-zinc-900">All items: stock cover</h1>
           <p className="mt-1 text-sm text-zinc-500">
             {loading ? "Loading…" : source ? `Data: ${source}` : "No data loaded yet"}
           </p>
@@ -229,7 +236,11 @@ export default function Dashboard() {
           {/* Settings */}
           <section className="mt-6 grid gap-3 rounded-lg border border-zinc-200 bg-white p-4 text-sm sm:grid-cols-4">
             <Setting label="Minimum cover (weeks)" hint="Below this: replenish fast" value={settings.minCoverWeeks} onChange={setNum("minCoverWeeks")} />
-            <Setting label="Lead time (weeks)" hint="PI 1–2 + production 8–10 + transit 4–6 + port 1" value={settings.leadTimeWeeks} onChange={setNum("leadTimeWeeks")} />
+            <div>
+              <span className="font-medium text-zinc-800">Lead time</span>
+              <p className="mt-1 rounded-md bg-zinc-50 px-2 py-1.5 text-zinc-600">Per vendor country</p>
+              <Link href="/settings" className="mt-1 block text-xs text-violet-700 hover:underline">Change in Settings</Link>
+            </div>
             <Setting label="Overstock above (weeks)" hint="More cover than this is overstock" value={settings.overstockWeeks} onChange={setNum("overstockWeeks")} />
             <Setting label="Days in 'Sales Cost MTD'" hint="Used for spot cover" value={settings.mtdDays} onChange={setNum("mtdDays")} />
           </section>

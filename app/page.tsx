@@ -1,5 +1,5 @@
-import Dashboard from "./dashboard";
+import ManagerHome from "./manager-home";
 
 export default function Home() {
-  return <Dashboard />;
+  return <ManagerHome />;
 }

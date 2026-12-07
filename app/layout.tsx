@@ -14,7 +14,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <nav className="border-b border-zinc-200 bg-white">
           <div className="mx-auto flex w-full max-w-7xl items-center gap-6 px-4 py-3 text-sm sm:px-6">
             <span className="font-semibold text-zinc-900">Supply Chain</span>
-            <Link href="/" className="text-zinc-600 hover:text-violet-700">Dashboard</Link>
+            <Link href="/" className="text-zinc-600 hover:text-violet-700">Vendors</Link>
+            <Link href="/items" className="text-zinc-600 hover:text-violet-700">All items</Link>
             <Link href="/settings" className="text-zinc-600 hover:text-violet-700">Settings</Link>
           </div>
         </nav>

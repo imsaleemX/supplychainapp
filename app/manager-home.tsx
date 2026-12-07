@@ -1,0 +1,226 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { resolveDataDate } from "@/lib/settings";
+import { clearUpload, uploadExcel, useData, useSettings } from "@/lib/store";
+import { summariseVendors, SOON_WEEKS, type Health, type VendorSummary } from "@/lib/vendors";
+
+const compact = (n: number) =>
+  n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+const DOT: Record<Health, string> = {
+  urgent: "bg-red-600",
+  soon: "bg-amber-500",
+  ok: "bg-zinc-300",
+};
+
+const HEALTH_LABEL: Record<Health, string> = {
+  urgent: "Has items past their last order date",
+  soon: `Has items to order within ${SOON_WEEKS} weeks`,
+  ok: "Nothing to order soon",
+};
+
+export default function ManagerHome() {
+  const data = useData();
+  const settings = useSettings();
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+
+  const dataDate = data.status === "ready" ? resolveDataDate(settings, data.meta.uploadDate) : null;
+
+  const summary = useMemo(
+    () => (data.status === "ready" && dataDate ? summariseVendors(data.items, settings, dataDate) : null),
+    [data, settings, dataDate],
+  );
+
+  const q = search.trim().toLowerCase();
+  const vendors = summary?.vendors.filter((v) => !q || v.name.toLowerCase().includes(q)) ?? [];
+  // Show the most urgent vendor until the manager picks one.
+  const current = summary?.vendors.find((v) => v.name === selected) ?? summary?.vendors[0] ?? null;
+
+  return (
+    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-widest text-violet-700">Supply Chain Manager</p>
+          <h1 className="mt-1 text-2xl font-bold text-zinc-900">Never run out of what sells</h1>
+          <p className="mt-1 text-sm text-zinc-500">
+            {data.status === "loading" && "Loading…"}
+            {data.status === "empty" && "No data loaded yet"}
+            {data.status === "ready" && (
+              <>
+                Data as of <span className="font-medium text-zinc-700">{formatDate(dataDate)}</span> ·{" "}
+                {data.meta.label}
+              </>
+            )}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="cursor-pointer rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white hover:bg-violet-800">
+            Upload Excel
+            <input
+              type="file"
+              accept=".xlsx"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) void uploadExcel(file);
+              }}
+            />
+          </label>
+          {data.status === "ready" && !data.meta.label.startsWith("Demo") && (
+            <button
+              onClick={clearUpload}
+              className="rounded-md border border-zinc-300 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-100"
+            >
+              Clear upload
+            </button>
+          )}
+        </div>
+      </header>
+
+      {data.status !== "loading" && data.error && (
+        <p className="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{data.error}</p>
+      )}
+
+      {data.status === "empty" && (
+        <div className="mt-10 rounded-lg border border-dashed border-zinc-300 bg-white p-10 text-center text-zinc-600">
+          <p className="font-medium text-zinc-900">Upload your sales & stock Excel to start.</p>
+          <p className="mt-2 text-sm">
+            Needed columns: Item, Vendor, Qty&apos;23–&apos;26, Sales&apos;26, STK Qty, Unit Cost, Stock Value,
+            Average Sales Cost 90 Days.
+          </p>
+        </div>
+      )}
+
+      {summary && (
+        <>
+          {/* KPI tiles */}
+          <section className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Tile label="Sales at risk" value={compact(summary.totals.salesAtRisk)} sub="lost while out of stock, even if we order today" tone="text-red-700" />
+            <Tile label="Out of stock" value={summary.totals.outOfStock.toLocaleString()} sub="items with no stock that are still selling" tone="text-red-700" />
+            <Tile label="Order now" value={summary.totals.orderNow.toLocaleString()} sub="items past their last order date" tone="text-amber-700" />
+            <Tile label="Suggested order value" value={compact(summary.totals.orderValue)} sub="at cost, for the Order now items" />
+          </section>
+
+          <div className="mt-6 grid gap-6 md:grid-cols-[320px_1fr]">
+            {/* Vendor list */}
+            <aside className="h-fit rounded-lg border border-zinc-200 bg-white">
+              <div className="border-b border-zinc-200 p-3">
+                <h2 className="text-sm font-semibold text-zinc-900">Vendors</h2>
+                <input
+                  placeholder="Search vendor"
+                  aria-label="Search vendor"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="mt-2 w-full rounded-md border border-zinc-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+              <ul className="max-h-[70vh] divide-y divide-zinc-100 overflow-y-auto">
+                {vendors.map((v) => (
+                  <li key={v.name}>
+                    <button
+                      onClick={() => setSelected(v.name)}
+                      aria-current={current?.name === v.name}
+                      className={`flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm hover:bg-zinc-50 ${
+                        current?.name === v.name ? "bg-violet-50" : ""
+                      }`}
+                    >
+                      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${DOT[v.health]}`} title={HEALTH_LABEL[v.health]} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-zinc-800" title={v.name}>{v.name}</span>
+                        {v.salesAtRisk > 0 && (
+                          <span className="block text-xs text-zinc-500">{compact(v.salesAtRisk)} sales at risk</span>
+                        )}
+                      </span>
+                      <VendorBadge v={v} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {vendors.length === 0 && <p className="p-4 text-sm text-zinc-500">No vendors match.</p>}
+              <p className="flex flex-wrap gap-3 border-t border-zinc-200 px-3 py-2 text-xs text-zinc-500">
+                <Legend health="urgent" text="order now" />
+                <Legend health="soon" text={`within ${SOON_WEEKS} wks`} />
+                <Legend health="ok" text="ok" />
+              </p>
+            </aside>
+
+            {/* Selected vendor (the item list comes in issue #4) */}
+            {current && <VendorPanel v={current} />}
+          </div>
+        </>
+      )}
+    </main>
+  );
+}
+
+function VendorPanel({ v }: { v: VendorSummary }) {
+  return (
+    <section className="h-fit rounded-lg border border-zinc-200 bg-white p-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-semibold text-zinc-900">{v.name}</h2>
+          <p className="mt-0.5 text-sm text-zinc-500">
+            {v.country ?? "Country not set"} · lead time {v.leadTimeWeeks} wks · {v.items.length} items
+          </p>
+        </div>
+        <span className={`mt-1 h-3 w-3 rounded-full ${DOT[v.health]}`} title={HEALTH_LABEL[v.health]} />
+      </div>
+      <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <Fact label="Order now" value={String(v.urgent)} tone={v.urgent ? "text-red-700" : undefined} />
+        <Fact label={`Order within ${SOON_WEEKS} wks`} value={String(v.soon)} tone={v.soon ? "text-amber-700" : undefined} />
+        <Fact label="Out of stock" value={String(v.outOfStock)} tone={v.outOfStock ? "text-red-700" : undefined} />
+        <Fact label="Sales at risk" value={compact(v.salesAtRisk)} />
+        <Fact label="Order value" value={compact(v.orderValue)} />
+      </dl>
+      <p className="mt-5 rounded-md bg-zinc-50 px-4 py-3 text-sm text-zinc-500">
+        This vendor&apos;s top-selling items, ranked by urgency, will appear here next (issue #4).
+      </p>
+    </section>
+  );
+}
+
+function VendorBadge({ v }: { v: VendorSummary }) {
+  if (v.urgent > 0)
+    return <span className="shrink-0 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">{v.urgent} urgent</span>;
+  if (v.soon > 0)
+    return <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">{v.soon} soon</span>;
+  return <span className="shrink-0 text-xs text-zinc-400">ok</span>;
+}
+
+function Legend({ health, text }: { health: Health; text: string }) {
+  return (
+    <span className="flex items-center gap-1">
+      <span className={`h-2 w-2 rounded-full ${DOT[health]}`} /> {text}
+    </span>
+  );
+}
+
+function Tile(props: { label: string; value: string; sub: string; tone?: string }) {
+  return (
+    <div className="rounded-lg border border-zinc-200 bg-white p-4">
+      <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">{props.label}</div>
+      <div className={`mt-1 text-2xl font-bold tabular-nums ${props.tone ?? "text-zinc-900"}`}>{props.value}</div>
+      <div className="mt-1 text-xs text-zinc-500">{props.sub}</div>
+    </div>
+  );
+}
+
+function Fact(props: { label: string; value: string; tone?: string }) {
+  return (
+    <div>
+      <dt className="text-xs text-zinc-500">{props.label}</dt>
+      <dd className={`text-lg font-semibold tabular-nums ${props.tone ?? "text-zinc-900"}`}>{props.value}</dd>
+    </div>
+  );
+}
+
+/** "2026-12-07" → "07 Dec 2026" without touching the current time. */
+function formatDate(iso: string | null) {
+  if (!iso) return "–";
+  const [y, m, d] = iso.split("-").map(Number);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${String(d).padStart(2, "0")} ${months[m - 1]} ${y}`;
+}
