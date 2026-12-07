@@ -31,7 +31,7 @@ export type Arrival = { qty: number; eta: string };
 /** Row key → total on open orders, the earliest ETA, and each order's arrival. */
 export type OnOrder = Map<string, { qty: number; eta: string; arrivals?: Arrival[] }>;
 
-/** An item row in the current data: its unique key and its item code. */
+/** An item row in the current data: its unique key, item code, vendor and name (used to match order lines safely). */
 export type OrderRow = { key: string; code: string; vendor: string; name: string };
 
 /** Id of one order line, for flagging lines that match no item. */
