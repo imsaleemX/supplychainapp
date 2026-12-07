@@ -1,23 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { readSheet } from "read-excel-file/browser";
 import {
   analyse,
   DEFAULT_SETTINGS,
-  rowsToItems,
   STATUS_HELP,
   STATUS_ORDER,
   type Analysed,
-  type Item,
   type Settings,
   type Status,
 } from "@/lib/cover";
+import { clearUpload, uploadExcel, useData } from "@/lib/store";
 
-const STORE_ITEMS = "cover-dashboard:items";
-const STORE_META = "cover-dashboard:meta";
 const STORE_SETTINGS = "cover-dashboard:settings";
-const DEMO_FILE = "/demo/sales-stock.xlsx";
 const PAGE_SIZE = 100;
 
 const STATUS_STYLE: Record<Status, string> = {
@@ -47,17 +42,14 @@ type SortKey =
   | "forwardCover"
   | "status";
 
-async function readExcel(file: Blob): Promise<Item[]> {
-  const rows = await readSheet(file);
-  return rowsToItems(rows as unknown[][]);
-}
-
 export default function Dashboard() {
-  const [items, setItems] = useState<Item[] | null>(null);
-  const [source, setSource] = useState("");
+  const data = useData();
+  const loading = data.status === "loading";
+  const items = data.status === "ready" ? data.items : null;
+  const source = data.status === "ready" ? data.meta.label : "";
+  const error = data.status !== "loading" ? (data.error ?? "") : "";
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   const [search, setSearch] = useState("");
   const [vendor, setVendor] = useState("All");
@@ -72,61 +64,17 @@ export default function Dashboard() {
   });
   const [limit, setLimit] = useState(PAGE_SIZE);
 
-  // Load saved data, or the local demo file if there is one.
+  // Load this dashboard's own cover settings once, in the browser.
   useEffect(() => {
-    (async () => {
-      try {
-        const saved = localStorage.getItem(STORE_SETTINGS);
-        if (saved) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(saved) });
-        const savedItems = localStorage.getItem(STORE_ITEMS);
-        if (savedItems) {
-          setItems(JSON.parse(savedItems));
-          setSource(localStorage.getItem(STORE_META) ?? "Saved upload");
-          return;
-        }
-        const res = await fetch(DEMO_FILE);
-        if (res.ok) {
-          setItems(await readExcel(await res.blob()));
-          setSource("Demo file (sales-stock.xlsx)");
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setLoading(false);
-      }
-    })();
+    const saved = localStorage.getItem(STORE_SETTINGS);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reading browser storage after mount
+    if (saved) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(saved) });
+    setSettingsLoaded(true);
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORE_SETTINGS, JSON.stringify(settings));
-  }, [settings]);
-
-  async function onUpload(file: File) {
-    setError("");
-    setLoading(true);
-    try {
-      const parsed = await readExcel(file);
-      const label = `${file.name} · uploaded ${new Date().toLocaleString()}`;
-      setItems(parsed);
-      setSource(label);
-      try {
-        localStorage.setItem(STORE_ITEMS, JSON.stringify(parsed));
-        localStorage.setItem(STORE_META, label);
-      } catch {
-        setError("File loaded, but it is too large to save in this browser.");
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  function clearUpload() {
-    localStorage.removeItem(STORE_ITEMS);
-    localStorage.removeItem(STORE_META);
-    location.reload();
-  }
+    if (settingsLoaded) localStorage.setItem(STORE_SETTINGS, JSON.stringify(settings));
+  }, [settings, settingsLoaded]);
 
   const analysed = useMemo(
     () => (items ?? []).map((i) => analyse(i, settings)),
@@ -251,7 +199,7 @@ export default function Dashboard() {
               type="file"
               accept=".xlsx"
               className="hidden"
-              onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])}
+              onChange={(e) => e.target.files?.[0] && uploadExcel(e.target.files[0])}
             />
           </label>
           {source && !source.startsWith("Demo") && (
