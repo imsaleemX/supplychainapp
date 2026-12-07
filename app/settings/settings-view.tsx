@@ -1,10 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { onOrderByKey } from "@/lib/orders";
 import { COUNTRIES, DEFAULT_LEAD_TIMES, FALLBACK_COUNTRY, resolveDataDate, type Country } from "@/lib/settings";
 import { resetSettings, updateSettings, useData, useOrders, useSettings } from "@/lib/store";
-import { summariseVendors } from "@/lib/vendors";
+import { openOrdersFor, summariseVendors } from "@/lib/vendors";
 
 const compact = (n: number) =>
   n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -24,7 +23,7 @@ export default function SettingsView() {
   const orders = useOrders();
   const vendors = useMemo(() => {
     if (data.status !== "ready" || !dataDate) return [];
-    return summariseVendors(data.items, settings, dataDate, onOrderByKey(orders))
+    return summariseVendors(data.items, settings, dataDate, openOrdersFor(data.items, orders).onOrder)
       .vendors.map((v) => ({
         name: v.name,
         items: v.items.length,

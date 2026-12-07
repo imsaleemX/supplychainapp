@@ -25,23 +25,58 @@ export type Order = {
   receivedDate?: string;
 };
 
-/** Row key → quantity on open orders and the earliest expected arrival. */
-export type OnOrder = Map<string, { qty: number; eta: string }>;
+/** One open order's quantity for an item and when it is expected. */
+export type Arrival = { qty: number; eta: string };
+
+/** Row key → total on open orders, the earliest ETA, and each order's arrival. */
+export type OnOrder = Map<string, { qty: number; eta: string; arrivals?: Arrival[] }>;
+
+/** An item row in the current data: its unique key and its item code. */
+export type OrderRow = { key: string; code: string };
+
+/** Id of one order line, for flagging lines that match no item. */
+export const lineId = (orderId: string, lineKey: string) => `${orderId}\u0000${lineKey}`;
 
 /**
- * Adds up the open (not yet received) orders per item row. These quantities
- * count as stock already coming in cover, last order date and suggested qty.
+ * Matches the open (not yet received) order lines to the item rows of the
+ * current data. These quantities count as stock already coming.
+ * A line matches its row by row key (vendor + code + name); if the item or
+ * vendor was renamed in a later upload, it matches by item code instead.
+ * Lines that match nothing are returned in `unmatched`, so they can be flagged
+ * instead of silently not counting.
  */
-export function onOrderByKey(orders: Order[]): OnOrder {
-  const out: OnOrder = new Map();
+export function matchOpenOrders(rows: OrderRow[], orders: Order[]): { onOrder: OnOrder; unmatched: Set<string> } {
+  const keys = new Set(rows.map((r) => r.key));
+  const byCode = new Map<string, string>();
+  for (const r of rows) if (r.code && !byCode.has(r.code)) byCode.set(r.code, r.key);
+
+  const onOrder: OnOrder = new Map();
+  const unmatched = new Set<string>();
   for (const o of orders) {
     if (o.status !== "open") continue;
     for (const l of o.lines) {
-      const cur = out.get(l.key);
-      out.set(l.key, cur ? { qty: cur.qty + l.qty, eta: o.eta < cur.eta ? o.eta : cur.eta } : { qty: l.qty, eta: o.eta });
+      const key = keys.has(l.key) ? l.key : l.code ? byCode.get(l.code) : undefined;
+      if (!key) {
+        unmatched.add(lineId(o.id, l.key));
+        continue;
+      }
+      const cur = onOrder.get(key);
+      const arrival = { qty: l.qty, eta: o.eta };
+      onOrder.set(
+        key,
+        cur
+          ? { qty: cur.qty + l.qty, eta: o.eta < cur.eta ? o.eta : cur.eta, arrivals: [...(cur.arrivals ?? []), arrival] }
+          : { qty: l.qty, eta: o.eta, arrivals: [arrival] },
+      );
     }
   }
-  return out;
+  return { onOrder, unmatched };
+}
+
+/** Open orders per row key, assuming every line's row still exists (used in tests). */
+export function onOrderByKey(orders: Order[]): OnOrder {
+  const rows = orders.flatMap((o) => o.lines.map((l) => ({ key: l.key, code: "" })));
+  return matchOpenOrders(rows, orders).onOrder;
 }
 
 /** Days an open order is past its ETA (0 when not late or already received). */

@@ -202,33 +202,44 @@ export function yearlyGrowth(yearly: number[]): number {
   return Math.min(MAX_GROWTH, Math.max(MIN_GROWTH, growth));
 }
 
+/** An open order's cover in weeks, arriving `etaWeeks` from now (null = already here). */
+export type ArrivalWeeks = { weeks: number; etaWeeks: number | null };
+
 /**
  * Weeks out of stock before a new order placed today could arrive (lead time).
- * Stock on hand lasts `stockWeeks`. An open order (if any) adds `onOrderWeeks`
- * of cover, but only from its arrival `etaWeeks` from now: sales lost before
- * it arrives can't be saved by ordering again.
+ * Stock on hand lasts `stockWeeks`. Each open order adds its weeks of cover,
+ * but only from its own arrival: sales lost before an order arrives can't be
+ * saved by ordering again. Walks through the arrivals in date order and adds
+ * up every gap before the lead time.
  */
-export function weeksOutOfStockBefore(
-  leadTimeWeeks: number,
-  stockWeeks: number,
-  onOrderWeeks = 0,
-  etaWeeks: number | null = null,
-): number {
-  if (onOrderWeeks <= 0 || etaWeeks === null) {
-    return Math.max(0, leadTimeWeeks - stockWeeks - onOrderWeeks);
+export function weeksOutOfStockBefore(leadTimeWeeks: number, stockWeeks: number, arrivals: ArrivalWeeks[] = []): number {
+  const sorted = arrivals
+    .filter((a) => a.weeks > 0)
+    .map((a) => ({ weeks: a.weeks, at: Math.max(0, a.etaWeeks ?? 0) }))
+    .sort((a, b) => a.at - b.at);
+  let coveredUntil = Math.max(0, stockWeeks); // when the shelf would be empty
+  let lost = 0;
+  for (const a of sorted) {
+    if (a.at >= leadTimeWeeks) break; // arrives after a new order would anyway
+    if (a.at > coveredUntil) {
+      lost += a.at - coveredUntil; // empty shelf while waiting for this order
+      coveredUntil = a.at;
+    }
+    coveredUntil += a.weeks;
   }
-  const arrives = Math.max(0, etaWeeks);
-  if (arrives <= stockWeeks) {
-    // Arrives before the shelf is empty: no gap until both run out.
-    return Math.max(0, leadTimeWeeks - stockWeeks - onOrderWeeks);
-  }
-  // Gap while waiting for it, then a second gap if it runs out before the lead time.
-  const gapBefore = Math.max(0, Math.min(arrives, leadTimeWeeks) - stockWeeks);
-  const gapAfter = Math.max(0, leadTimeWeeks - (arrives + onOrderWeeks));
-  return gapBefore + gapAfter;
+  return lost + Math.max(0, leadTimeWeeks - coveredUntil);
 }
 
-export function plan(item: Item, s: PlanSettings, onOrderQty = 0, onOrderEta: Date | null = null): Plan {
+/**
+ * Forecast and order plan for one item. `onOrderQty` is stock already coming;
+ * `arrivals` says when each open order lands (used for sales at risk only).
+ */
+export function plan(
+  item: Item,
+  s: PlanSettings,
+  onOrderQty = 0,
+  arrivals: { qty: number; eta: Date }[] = [],
+): Plan {
   const annualised26 = annualise(item.qty26, s.dataDate);
   const growth = yearlyGrowth([item.qty23, item.qty24, item.qty25, annualised26]);
   // Next year = this year's full-year pace × (1 + growth).
@@ -266,8 +277,11 @@ export function plan(item: Item, s: PlanSettings, onOrderQty = 0, onOrderEta: Da
   const lastOrderDate = new Date(s.dataDate.getTime() + weeksUntilOrder * WEEK_MS);
   // Even if we order today, goods arrive after the lead time: any gap is lost sales.
   // An open order only helps from its ETA (issue #8).
-  const etaWeeks = onOrderEta ? (onOrderEta.getTime() - s.dataDate.getTime()) / WEEK_MS : null;
-  const weeksOutOfStock = weeksOutOfStockBefore(s.leadTimeWeeks, stockQty / weeklyDemand, onOrder / weeklyDemand, etaWeeks);
+  // Without arrival dates, stock on order is counted as if it were here already.
+  const coming: ArrivalWeeks[] = arrivals.length
+    ? arrivals.map((a) => ({ weeks: a.qty / weeklyDemand, etaWeeks: (a.eta.getTime() - s.dataDate.getTime()) / WEEK_MS }))
+    : [{ weeks: onOrder / weeklyDemand, etaWeeks: null }];
+  const weeksOutOfStock = weeksOutOfStockBefore(s.leadTimeWeeks, stockQty / weeklyDemand, coming);
   const salesAtRisk = weeksOutOfStock * weeklyDemand * avgPrice;
 
   return {
