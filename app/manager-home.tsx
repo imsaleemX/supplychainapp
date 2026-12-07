@@ -3,7 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { resolveDataDate } from "@/lib/settings";
-import { clearUpload, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
+import { clearUpload, isBuiltInData, SAMPLE_LABEL, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
 import { openOrdersFor, summariseVendors, type Health, type VendorSummary } from "@/lib/vendors";
 import VendorPage from "./vendor-page";
 
@@ -93,7 +93,7 @@ export default function ManagerHome() {
               }}
             />
           </label>
-          {data.status === "ready" && !data.meta.label.startsWith("Demo") && (
+          {data.status === "ready" && !isBuiltInData(data.meta.label) && (
             <button
               onClick={clearUpload}
               className="rounded-md border border-zinc-300 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-100"
@@ -103,6 +103,14 @@ export default function ManagerHome() {
           )}
         </div>
       </header>
+
+      {data.status === "ready" && data.meta.label === SAMPLE_LABEL && (
+        <p className="mt-4 rounded-md border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+          You are looking at <span className="font-semibold">made-up sample data</span> (vendors and items called
+          &ldquo;Demo&rdquo;). Click <span className="font-semibold">Upload Excel</span> to see your own. Your file stays in
+          this browser.
+        </p>
+      )}
 
       {data.status !== "loading" && data.error && (
         <p className="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{data.error}</p>
