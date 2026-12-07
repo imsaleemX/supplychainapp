@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "My product",
-  description: "Built in one day with a coding agent",
+  title: "Stock cover & replenishment",
+  description: "Commercial intelligence: stock cover and what to reorder",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

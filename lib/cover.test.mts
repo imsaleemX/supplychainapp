@@ -1,0 +1,142 @@
+// Checks the forecast & order engine against issue #1's acceptance criteria.
+// Run with: npm test   (uses Node's built-in test runner, no extra packages)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { annualise, dayOfYear, plan, yearlyGrowth, type Item, type PlanSettings } from "./cover.ts";
+
+const DATA_DATE = new Date(Date.UTC(2026, 11, 7)); // 7 Dec 2026
+const SETTINGS: PlanSettings = {
+  leadTimeWeeks: 19,
+  safetyWeeks: 10,
+  orderCoverWeeks: 13,
+  dataDate: DATA_DATE,
+};
+
+// Made-up item. Override fields per test.
+function item(over: Partial<Item> = {}): Item {
+  return {
+    code: "TEST-1",
+    name: "Sample item",
+    vendor: "Sample vendor",
+    qty23: 0,
+    qty24: 0,
+    qty25: 0,
+    qty26: 0,
+    sales26: 0,
+    stockQty: 0,
+    unitCost: 5,
+    stockValue: 0,
+    salesCostMtd: 0,
+    salesCost90: 100,
+    ...over,
+  };
+}
+
+// An item selling exactly `perWeek` units a week with one year of history (0% growth).
+function steady(perWeek: number, over: Partial<Item> = {}): Item {
+  const qty26 = (perWeek * 52 * dayOfYear(DATA_DATE)) / 365; // so annualised = perWeek × 52
+  return item({ qty26, sales26: qty26 * 20, ...over });
+}
+
+const close = (actual: number, expected: number, tol = 1e-6) =>
+  assert.ok(Math.abs(actual - expected) <= tol, `expected ${expected}, got ${actual}`);
+
+test("7 Dec 2026 is day 341 of the year", () => {
+  assert.equal(dayOfYear(DATA_DATE), 341);
+});
+
+test("annualise: 300 units by 7 Dec 2026 ≈ 321 for the full year", () => {
+  close(annualise(300, DATA_DATE), 300 / (341 / 365));
+  assert.equal(Math.round(annualise(300, DATA_DATE)), 321);
+});
+
+test("growth: 100 → 150 → 225 is +50%", () => {
+  close(yearlyGrowth([0, 100, 150, 225]), 0.5);
+});
+
+test("growth: a jump then a drop is not counted as strong growth", () => {
+  // 807 → 2565 → 1989: compound +57% a year, not the +98% average of the two changes
+  close(yearlyGrowth([0, 807, 2565, 1989]), Math.sqrt(1989 / 807) - 1);
+});
+
+test("growth is limited to −50% … +100%", () => {
+  assert.equal(yearlyGrowth([10, 100, 1000, 10000]), 1);
+  assert.equal(yearlyGrowth([1000, 100, 10, 1]), -0.5);
+});
+
+test("only one year of sales means 0% growth", () => {
+  assert.equal(yearlyGrowth([0, 0, 0, 500]), 0);
+  assert.equal(yearlyGrowth([0, 0, 0, 0]), 0);
+});
+
+test("forecast 2027 = annualised 2026 × (1 + growth), weekly = forecast ÷ 52", () => {
+  const p = plan(item({ qty24: 100, qty25: 150, qty26: 225 * (341 / 365) }), SETTINGS);
+  close(p.annualised26, 225);
+  close(p.growth, 0.5);
+  close(p.forecast27, 337.5);
+  close(p.weeklyDemand, 337.5 / 52);
+});
+
+test("order quantity: 10/wk, stock 50 → 10 × (19 + 10 + 13) − 50 = 370", () => {
+  const p = plan(steady(10, { stockQty: 50 }), SETTINGS);
+  close(p.weeklyDemand, 10);
+  assert.equal(p.suggestedQty, 370);
+  close(p.suggestedValue, 370 * 5);
+});
+
+test("last order date: 5 weeks of stock → ORDER NOW, 24 weeks late", () => {
+  const p = plan(steady(10, { stockQty: 50 }), SETTINGS);
+  close(p.weeksLeft!, 5);
+  close(p.weeksUntilOrder!, -24);
+  assert.equal(p.action, "Order now");
+  close(p.lastOrderDate!.getTime(), DATA_DATE.getTime() - 24 * 7 * 86400000, 1);
+});
+
+test("40 weeks of stock → order by data date + 11 weeks", () => {
+  const p = plan(steady(10, { stockQty: 400 }), SETTINGS);
+  assert.equal(p.action, "Order by");
+  close(p.weeksUntilOrder!, 11);
+  const expected = new Date(Date.UTC(2027, 1, 22)); // 7 Dec 2026 + 77 days
+  assert.equal(p.lastOrderDate!.toISOString().slice(0, 10), expected.toISOString().slice(0, 10));
+});
+
+test("on the order date, the suggestion is 13 weeks of sales (not 0)", () => {
+  const p = plan(steady(10, { stockQty: 290 }), SETTINGS); // exactly lead + safety weeks
+  close(p.weeksUntilOrder!, 0);
+  assert.equal(p.action, "Order now");
+  assert.equal(p.suggestedQty, 130);
+});
+
+test("open orders count as stock", () => {
+  const p = plan(steady(10, { stockQty: 50 }), SETTINGS, 200);
+  close(p.weeksLeft!, 25);
+  assert.equal(p.suggestedQty, 420 - 250);
+});
+
+test("sales at risk = max(0, 19 − weeks left) × weekly demand × average price", () => {
+  const p = plan(steady(10, { stockQty: 50 }), SETTINGS); // avg price 20
+  close(p.weeksOutOfStock, 14);
+  close(p.salesAtRisk, 14 * 10 * 20);
+  const safe = plan(steady(10, { stockQty: 400 }), SETTINGS);
+  assert.equal(safe.salesAtRisk, 0);
+});
+
+test("negative stock counts as 0", () => {
+  const p = plan(steady(10, { stockQty: -120 }), SETTINGS);
+  assert.equal(p.stockQty, 0);
+  close(p.weeksLeft!, 0);
+  assert.equal(p.suggestedQty, 420);
+});
+
+test("no forecast demand → no order suggestion", () => {
+  const p = plan(item({ qty26: 0, stockQty: 0, salesCost90: 0 }), SETTINGS);
+  assert.equal(p.action, "No demand");
+  assert.equal(p.suggestedQty, 0);
+  assert.equal(p.lastOrderDate, null);
+});
+
+test("stock but no sales in the last 90 days → Liquidate, no order", () => {
+  const p = plan(steady(10, { stockQty: 80, salesCost90: 0 }), SETTINGS);
+  assert.equal(p.action, "Liquidate");
+  assert.equal(p.suggestedQty, 0);
+});
