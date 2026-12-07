@@ -2,8 +2,11 @@
 
 import { useCallback, useMemo, useState } from "react";
 import {
+  LIST_VIEWS,
+  listFor,
   needsAction,
   rankItems,
+  type ListView,
   type Group,
   type RankedItem,
   type VendorSummary,
@@ -43,12 +46,17 @@ export default function VendorPage({
   okAfterWeeks: number;
   dataDate: string;
 }) {
-  const [filter, setFilter] = useState<Filter>("all");
+  // A chip filter, or one of the header numbers that was clicked (e.g. "Out of stock").
+  const [filter, setFilter] = useState<Filter | ListView>("all");
   const draftCount = Object.keys(useDrafts()[v.name] ?? {}).length;
   // Date the draft order screen was opened (YYYY-MM-DD); null = closed.
   const [orderToday, setOrderToday] = useState<string | null>(null);
   const closeOrder = useCallback(() => setOrderToday(null), []);
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const showFact = (view: ListView) => {
+    setFilter((f) => (f === view ? "all" : view));
+    setLimit(PAGE_SIZE);
+  };
   // Remember which item is open by its unique row key, and look it up in the
   // latest numbers, so the panel stays correct when settings or the data change.
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -63,9 +71,10 @@ export default function VendorPage({
     action: ranked.filter((r) => needsAction(r.group)).length,
     fast: ranked.filter((r) => r.fastSeller).length,
   };
-  const rows = ranked.filter((r) =>
-    filter === "action" ? needsAction(r.group) : filter === "fast" ? r.fastSeller : true,
-  );
+  const factFilter = filter in LIST_VIEWS ? (filter as ListView) : null;
+  const rows = factFilter
+    ? listFor(factFilter, ranked)
+    : ranked.filter((r) => (filter === "action" ? needsAction(r.group) : filter === "fast" ? r.fastSeller : true));
 
   return (
     <section id="vendor-panel" className="min-w-0 rounded-lg border border-zinc-200 bg-white">
@@ -90,11 +99,11 @@ export default function VendorPage({
           </button>
         </div>
         <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <Fact label="Order now" value={String(v.urgent)} tone={v.urgent ? "text-red-700" : undefined} />
-          <Fact label={`Order in next ${okAfterWeeks} wks`} value={String(orderSoon)} tone={orderSoon ? "text-amber-700" : undefined} />
-          <Fact label="Out of stock" value={String(v.outOfStock)} tone={v.outOfStock ? "text-red-700" : undefined} />
-          <Fact label="Sales at risk" value={compact(v.salesAtRisk)} tone={v.salesAtRisk ? "text-red-700" : undefined} />
-          <Fact label="Order value" value={compact(v.orderValue)} />
+          <Fact label="Order now" value={String(v.urgent)} tone={v.urgent ? "text-red-700" : undefined} active={filter === "order-now"} onClick={() => showFact("order-now")} />
+          <Fact label={`Order in next ${okAfterWeeks} wks`} value={String(orderSoon)} tone={orderSoon ? "text-amber-700" : undefined} active={filter === "order-soon"} onClick={() => showFact("order-soon")} />
+          <Fact label="Out of stock" value={String(v.outOfStock)} tone={v.outOfStock ? "text-red-700" : undefined} active={filter === "out-of-stock"} onClick={() => showFact("out-of-stock")} />
+          <Fact label="Sales at risk" value={compact(v.salesAtRisk)} tone={v.salesAtRisk ? "text-red-700" : undefined} active={filter === "sales-at-risk"} onClick={() => showFact("sales-at-risk")} />
+          <Fact label="Order value" value={compact(v.orderValue)} active={filter === "order-value"} onClick={() => showFact("order-value")} />
         </dl>
       </div>
 
@@ -116,7 +125,18 @@ export default function VendorPage({
             {f.label} <span className="font-semibold">{counts[f.key]}</span>
           </button>
         ))}
-        <span className="ml-auto text-xs text-zinc-500">most urgent first</span>
+        {factFilter && (
+          <button
+            onClick={() => setFilter("all")}
+            className="rounded-full border border-violet-700 bg-violet-700 px-3 py-1 text-sm text-white"
+            title="Show all items again"
+          >
+            {LIST_VIEWS[factFilter].title} <span className="font-semibold">{rows.length}</span> ✕
+          </button>
+        )}
+        <span className="ml-auto text-xs text-zinc-500">
+          {factFilter ? LIST_VIEWS[factFilter].explain : "most urgent first"}
+        </span>
       </div>
 
       {/* Items */}
@@ -194,11 +214,17 @@ function coverText(r: RankedItem) {
   return w < 10 ? w.toFixed(1) : Math.round(w).toString();
 }
 
-function Fact(props: { label: string; value: string; tone?: string }) {
+/** A header number; clicking it shows the items behind it in the list below (click again to undo). */
+function Fact(props: { label: string; value: string; tone?: string; active: boolean; onClick: () => void }) {
   return (
-    <div>
-      <dt className="text-xs text-zinc-500">{props.label}</dt>
-      <dd className={`text-lg font-semibold tabular-nums ${props.tone ?? "text-zinc-900"}`}>{props.value}</dd>
-    </div>
+    <button
+      onClick={props.onClick}
+      aria-pressed={props.active}
+      title={props.active ? "Show all items again" : "Show these items"}
+      className={`rounded-md px-2 py-1 text-left transition hover:bg-violet-50 ${props.active ? "bg-violet-50 ring-2 ring-violet-500" : ""}`}
+    >
+      <span className="block text-xs text-zinc-500">{props.label}</span>
+      <span className={`block text-lg font-semibold tabular-nums ${props.tone ?? "text-zinc-900"}`}>{props.value}</span>
+    </button>
   );
 }

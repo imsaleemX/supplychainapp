@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { covers } from "@/lib/cover";
+import { covers, yearOnYear } from "@/lib/cover";
 import { lateText, suggest } from "@/lib/explain";
 import { isoToDate, leadTimeFor } from "@/lib/settings";
 import { addToDraft, removeFromDraft, useDrafts, useSettings } from "@/lib/store";
@@ -115,8 +115,8 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
           <div className="flex items-baseline justify-between">
             <h3 className="text-sm font-semibold text-zinc-900">Yearly sales (units)</h3>
             <span className={`text-xs ${growth > 0 ? "text-emerald-700" : growth < 0 ? "text-red-700" : "text-zinc-500"}`}>
-              {growth > 0 ? "+" : ""}
-              {growth}% a year
+              2027: {growth > 0 ? "+" : ""}
+              {growth}% (last year&apos;s growth)
             </span>
           </div>
           <SalesChart
@@ -129,8 +129,10 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
             ]}
           />
           <p className="mt-1 text-xs text-zinc-500">
-            2026 is scaled up to a full year: {num(item.qty26)} sold by {shortDate(isoToDate(dataDate))}. 2027 = 2026 ×{" "}
-            (1 {growth >= 0 ? "+" : "−"} {Math.abs(growth)}%).
+            2026 is scaled up to a full year: {num(item.qty26)} sold by {shortDate(isoToDate(dataDate))}. 2027 repeats last
+            year&apos;s growth (2025 → 2026): 2027 = 2026 × (1 {growth >= 0 ? "+" : "−"} {Math.abs(growth)}%).
+            {growth === 0 && item.qty25 <= 0 && " No sales in 2025, so no growth is assumed."}
+            {(plan.growth === 1 || plan.growth === -0.5) && " Growth is capped at −50% … +100%."}
           </p>
         </section>
 
@@ -244,11 +246,15 @@ function OrderSuggestion({ r }: { r: RankedItem }) {
 
 type Bar = { year: string; value: number; ytd?: number; note?: string; forecast?: boolean };
 
-/** Plain SVG bar chart; hovering (or tapping, on a phone) a bar shows its value. */
+/**
+ * Plain SVG bar chart. Under each year it shows the change against the year
+ * before; hovering (or tapping, on a phone) a bar shows its units.
+ */
 function SalesChart({ years }: { years: Bar[] }) {
   const [hover, setHover] = useState<number | null>(null);
+  const yoy = yearOnYear(years.map((y) => y.value));
   const W = 360;
-  const H = 190;
+  const H = 205;
   const top = 22;
   const base = 150;
   const max = Math.max(1, ...years.map((y) => y.value));
@@ -289,8 +295,18 @@ function SalesChart({ years }: { years: Bar[] }) {
             <text x={x + barW / 2} y={base + 16} textAnchor="middle" fontSize="12" fill="#3f3f46">
               {y.year}
             </text>
+            <text
+              x={x + barW / 2}
+              y={base + 31}
+              textAnchor="middle"
+              fontSize="10"
+              fontWeight="600"
+              fill={yoy[i] === null ? "#a1a1aa" : yoy[i]! >= 0 ? "#15803d" : "#b91c1c"}
+            >
+              {yoy[i] === null ? (i > 0 && y.value > 0 ? "new" : "") : `${yoy[i]! >= 0 ? "+" : "−"}${Math.abs(Math.round(yoy[i]! * 100))}%`}
+            </text>
             {y.note && (
-              <text x={x + barW / 2} y={base + 31} textAnchor="middle" fontSize="10" fill={y.forecast ? "#16a34a" : "#71717a"}>
+              <text x={x + barW / 2} y={base + 45} textAnchor="middle" fontSize="10" fill={y.forecast ? "#16a34a" : "#71717a"}>
                 {y.note}
               </text>
             )}

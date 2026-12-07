@@ -84,7 +84,7 @@ All of these are editable in **Settings**.
 
 **Demand forecast: yearly trend only** (owner's choice)
 - **Annualised 2026 qty** = Qty'26 ÷ (days elapsed in 2026 ÷ 365). The "data as of" date is in Settings.
-- **Growth** = compound average yearly growth, from the first year the item sold to 2026 (annualised). Example: 100 → 150 → 225 = +50% a year. Compound growth is used so that a jump followed by a drop is not read as strong growth.
+- **Growth** = last year's growth, repeated for next year (owner's choice, 7 Dec 2026): 2026 (annualised) ÷ 2025 − 1. Example: 1,057 → 2,005 is +90%, so 2027 = 2,005 × 1.9 = 3,804. Earlier years (2023, 2024) are shown on the chart with their own year-on-year change, but don't change the forecast. If 2025 or 2026 had no sales, growth is 0%.
   - Limited to −50% … +100% so that one odd year can't explode the number.
   - Items with only one year of sales get 0% growth.
 - **Forecast 2027 qty** = annualised 2026 × (1 + growth).

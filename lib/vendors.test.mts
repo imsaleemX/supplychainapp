@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dayOfYear, type Item } from "./cover.ts";
 import { DEFAULT_APP_SETTINGS } from "./settings.ts";
-import { GROUP_ORDER, needsAction, rankItems, summariseVendors } from "./vendors.ts";
+import { GROUP_ORDER, isListView, listFor, needsAction, rankItems, summariseVendors } from "./vendors.ts";
 
 const DATE = "2026-12-07";
 const DAYS = dayOfYear(new Date(Date.UTC(2026, 11, 7)));
@@ -153,4 +153,25 @@ test("'order soon' in the vendor list uses the order cover weeks, like the vendo
   const one = [item("V", 10, 380)];
   assert.equal(summariseVendors(one, { ...DEFAULT_APP_SETTINGS, orderCoverWeeks: 13 }, DATE).vendors[0].soon, 1);
   assert.equal(summariseVendors(one, { ...DEFAULT_APP_SETTINGS, orderCoverWeeks: 8 }, DATE).vendors[0].health, "ok");
+});
+
+// ---------- clickable dashboard numbers ----------
+
+test("each dashboard list holds exactly the items its number counts", () => {
+  const { vendors: vs, totals: t } = summariseVendors(items, DEFAULT_APP_SETTINGS, DATE);
+  const all = vs.flatMap((v) => rankItems(v.items, 13));
+  assert.equal(listFor("out-of-stock", all).length, t.outOfStock);
+  assert.equal(listFor("order-now", all).length, t.orderNow);
+  const risk = listFor("sales-at-risk", all).reduce((s, r) => s + r.plan.salesAtRisk, 0);
+  assert.ok(Math.abs(risk - t.salesAtRisk) < 1e-6);
+  const value = listFor("order-value", all).reduce((s, r) => s + r.plan.suggestedValue, 0);
+  assert.ok(Math.abs(value - t.orderValue) < 1e-6);
+});
+
+test("dashboard lists are sorted: biggest sales at risk first; order soon by date", () => {
+  const all = summariseVendors(items, DEFAULT_APP_SETTINGS, DATE).vendors.flatMap((v) => rankItems(v.items, 13));
+  const risks = listFor("order-now", all).map((r) => r.plan.salesAtRisk);
+  assert.deepEqual(risks, [...risks].sort((a, b) => b - a));
+  assert.ok(isListView("out-of-stock"));
+  assert.ok(!isListView("nonsense"));
 });

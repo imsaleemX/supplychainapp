@@ -2,7 +2,7 @@
 // Run with: npm test   (uses Node's built-in test runner, no extra packages)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { annualise, covers, dayOfYear, plan, weeksOutOfStockBefore, yearlyGrowth, type Item, type PlanSettings } from "./cover.ts";
+import { annualise, covers, dayOfYear, plan, weeksOutOfStockBefore, yearlyGrowth, yearOnYear, type Item, type PlanSettings } from "./cover.ts";
 
 const DATA_DATE = new Date(Date.UTC(2026, 11, 7)); // 7 Dec 2026
 const SETTINGS: PlanSettings = {
@@ -54,9 +54,28 @@ test("growth: 100 → 150 → 225 is +50%", () => {
   close(yearlyGrowth([0, 100, 150, 225]), 0.5);
 });
 
-test("growth: a jump then a drop is not counted as strong growth", () => {
-  // 807 → 2565 → 1989: compound +57% a year, not the +98% average of the two changes
-  close(yearlyGrowth([0, 807, 2565, 1989]), Math.sqrt(1989 / 807) - 1);
+test("growth: last year's change is repeated for next year (a drop stays a drop)", () => {
+  // 807 → 2565 → 1989: last year fell 22.5%, so next year is forecast to fall 22.5% too
+  close(yearlyGrowth([0, 807, 2565, 1989]), 1989 / 2565 - 1);
+});
+
+test("growth: proportional to last year, not doubled (owner's example)", () => {
+  // 23 → 1,057 → 2,005: last year +89.7%, so 2027 ≈ 3,804 (not 4,010 = ×2)
+  close(yearlyGrowth([0, 23, 1057, 2005]), 2005 / 1057 - 1);
+  const p = plan(item({ qty24: 23, qty25: 1057, qty26: 2005 * (341 / 365) }), SETTINGS);
+  assert.equal(Math.round(p.forecast27), Math.round((2005 * 2005) / 1057));
+});
+
+test("growth: no sales in the year before means 0% (new or restarted item)", () => {
+  assert.equal(yearlyGrowth([0, 500, 0, 300]), 0);
+});
+
+test("year-on-year changes for the chart", () => {
+  const yoy = yearOnYear([0, 100, 150, 225]);
+  assert.equal(yoy[0], null);
+  assert.equal(yoy[1], null); // nothing sold the year before
+  close(yoy[2]!, 0.5);
+  close(yoy[3]!, 0.5);
 });
 
 test("growth is limited to −50% … +100%", () => {

@@ -217,3 +217,59 @@ export function summariseVendors(
 
   return { vendors, totals };
 }
+
+// ---------- dashboard lists: the items behind each number ----------
+
+export type ListView = "sales-at-risk" | "out-of-stock" | "order-now" | "order-value" | "order-soon";
+
+export const LIST_VIEWS: Record<ListView, { title: string; explain: string; metric: "risk" | "value" }> = {
+  "sales-at-risk": {
+    title: "Sales at risk",
+    explain: "Items that will be out of stock before a new order could arrive, biggest loss first.",
+    metric: "risk",
+  },
+  "out-of-stock": {
+    title: "Out of stock",
+    explain: "Items with no stock that are still selling, biggest sales at risk first.",
+    metric: "risk",
+  },
+  "order-now": {
+    title: "Order now",
+    explain: "Items past their last safe order date, biggest sales at risk first.",
+    metric: "risk",
+  },
+  "order-value": {
+    title: "Suggested order value",
+    explain: "What to order now, largest order value at cost first.",
+    metric: "value",
+  },
+  "order-soon": {
+    title: "Order soon",
+    explain: "Items to order within the next order-cover weeks, soonest first.",
+    metric: "value",
+  },
+};
+
+export const isListView = (v: string | null): v is ListView => v !== null && v in LIST_VIEWS;
+
+/** The items behind one dashboard number, sorted the way the list shows them. */
+export function listFor(view: ListView, items: RankedItem[]): RankedItem[] {
+  const byRisk = (a: RankedItem, b: RankedItem) =>
+    b.plan.salesAtRisk - a.plan.salesAtRisk || b.plan.weeklyDemand - a.plan.weeklyDemand;
+  switch (view) {
+    case "sales-at-risk":
+      return items.filter((r) => r.plan.salesAtRisk > 0).sort(byRisk);
+    case "out-of-stock":
+      return items.filter((r) => isOutOfStock(r.plan)).sort(byRisk);
+    case "order-now":
+      return items.filter((r) => r.plan.action === "Order now").sort(byRisk);
+    case "order-value":
+      return items
+        .filter((r) => r.plan.action === "Order now" && r.plan.suggestedValue > 0)
+        .sort((a, b) => b.plan.suggestedValue - a.plan.suggestedValue);
+    case "order-soon":
+      return items
+        .filter((r) => r.group === "order-by")
+        .sort((a, b) => (a.plan.weeksUntilOrder ?? 0) - (b.plan.weeksUntilOrder ?? 0));
+  }
+}
