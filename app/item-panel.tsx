@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { covers } from "@/lib/cover";
 import { isoToDate } from "@/lib/settings";
 import type { RankedItem } from "@/lib/vendors";
@@ -50,6 +50,18 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // While the panel is open: keyboard focus starts on its close button, and
+  // the page behind it does not scroll.
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    closeRef.current?.focus();
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, []);
+
   const { item, plan } = r;
   const c = covers(item, isoToDate(dataDate));
   const growth = Math.round(plan.growth * 100);
@@ -72,7 +84,7 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
             <h2 className="mt-0.5 text-lg font-semibold text-zinc-900">{item.name}</h2>
             <p className="font-mono text-xs text-zinc-400">{item.code}</p>
           </div>
-          <button onClick={onClose} aria-label="Close" title="Close (Esc)" className="rounded-md px-2 py-1 text-zinc-500 hover:bg-zinc-100">
+          <button ref={closeRef} onClick={onClose} aria-label="Close" title="Close (Esc)" className="rounded-md px-2 py-1 text-zinc-500 hover:bg-zinc-100">
             ✕
           </button>
         </div>
@@ -106,7 +118,7 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
         <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 text-sm">
           <Fact label="Stock" value={`${num(item.stockQty)} units`} warn={item.stockQty <= 0} />
           <Fact label="On order" value={`${num(plan.onOrderQty)} units`} />
-          <Fact label="Weekly demand" value={plan.weeklyDemand ? `${plan.weeklyDemand.toFixed(1)} units` : "–"} />
+          <Fact label="Units / week" value={plan.weeklyDemand ? plan.weeklyDemand.toFixed(1) : "–"} hint="forecast demand" />
           <Fact label="Avg selling price" value={plan.avgPrice ? plan.avgPrice.toFixed(2) : "–"} />
           <Fact label="Spot cover" value={weeks(c.spot)} hint="stock ÷ this month's sales" />
           <Fact label="Forward cover" value={weeks(c.forward)} hint="stock ÷ last 90 days' sales" />
@@ -122,7 +134,7 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
 
 type Bar = { year: string; value: number; ytd?: number; note?: string; forecast?: boolean };
 
-/** Plain SVG bar chart; hovering a bar shows its value. */
+/** Plain SVG bar chart; hovering (or tapping, on a phone) a bar shows its value. */
 function SalesChart({ years }: { years: Bar[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const W = 360;
@@ -144,13 +156,19 @@ function SalesChart({ years }: { years: Bar[] }) {
         const colour = y.forecast ? "#16a34a" : "#f59e0b";
         const label = y.ytd !== undefined ? `${num(y.value)} (${num(y.ytd)} so far)` : num(y.value);
         return (
-          <g key={y.year} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} className="cursor-default">
+          <g
+            key={y.year}
+            onMouseEnter={() => setHover(i)}
+            onMouseLeave={() => setHover(null)}
+            onClick={() => setHover((h) => (h === i ? null : i))}
+            className="cursor-pointer"
+          >
             <title>{`${y.year}${y.note ? ` (${y.note})` : ""}: ${label} units`}</title>
             {/* invisible hit area so the whole column reacts to hover */}
             <rect x={i * slot} y={0} width={slot} height={base} fill="transparent" />
             {/* annualised part of 2026 drawn lighter, on top of what was really sold */}
             {full > solid && (
-              <rect x={x} y={base - full} width={barW} height={full - solid} fill={colour} opacity={0.35} rx={2} />
+              <rect x={x} y={base - full} width={barW} height={full - solid} fill={colour} opacity={hover === null || hover === i ? 0.35 : 0.2} rx={2} />
             )}
             <rect x={x} y={base - solid} width={barW} height={solid} fill={colour} opacity={hover === null || hover === i ? 1 : 0.6} rx={2} />
             {hover === i && (

@@ -11,7 +11,7 @@ import {
   type Settings,
   type Status,
 } from "@/lib/cover";
-import { leadTimeFor } from "@/lib/settings";
+import { isoToDate, leadTimeFor, resolveDataDate } from "@/lib/settings";
 import { clearUpload, uploadExcel, useData, useSettings } from "@/lib/store";
 
 const STORE_SETTINGS = "cover-dashboard:settings";
@@ -53,6 +53,10 @@ export default function Dashboard() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   // Lead time comes from each vendor's country in Settings, like the rest of the app.
   const appSettings = useSettings();
+  // "Sales Cost MTD" runs from day 1 of the month to the "data as of" date,
+  // so its number of days is that date's day of the month (same as the item panel).
+  const dataDate = data.status === "ready" ? resolveDataDate(appSettings, data.meta.uploadDate) : null;
+  const mtdDays = dataDate ? isoToDate(dataDate).getUTCDate() : DEFAULT_SETTINGS.mtdDays;
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   const [search, setSearch] = useState("");
@@ -83,9 +87,9 @@ export default function Dashboard() {
   const analysed = useMemo(
     () =>
       (items ?? []).map((i) =>
-        analyse(i, { ...settings, leadTimeWeeks: leadTimeFor(i.vendor, appSettings).weeks }),
+        analyse(i, { ...settings, mtdDays, leadTimeWeeks: leadTimeFor(i.vendor, appSettings).weeks }),
       ),
-    [items, settings, appSettings],
+    [items, settings, appSettings, mtdDays],
   );
 
   const counts = useMemo(() => {
@@ -242,7 +246,11 @@ export default function Dashboard() {
               <Link href="/settings" className="mt-1 block text-xs text-violet-700 hover:underline">Change in Settings</Link>
             </div>
             <Setting label="Overstock above (weeks)" hint="More cover than this is overstock" value={settings.overstockWeeks} onChange={setNum("overstockWeeks")} />
-            <Setting label="Days in 'Sales Cost MTD'" hint="Used for spot cover" value={settings.mtdDays} onChange={setNum("mtdDays")} />
+            <div>
+              <span className="font-medium text-zinc-800">Days in &apos;Sales Cost MTD&apos;</span>
+              <p className="mt-1 rounded-md bg-zinc-50 px-2 py-1.5 text-zinc-600">{mtdDays} (from the data date)</p>
+              <Link href="/settings" className="mt-1 block text-xs text-violet-700 hover:underline">Change the data date in Settings</Link>
+            </div>
           </section>
 
           {/* KPI tiles */}
@@ -362,7 +370,7 @@ export default function Dashboard() {
 
           <p className="mt-6 text-xs leading-5 text-zinc-500">
             Forward cover = stock value ÷ (90-day sales cost ÷ 12.9 weeks), so sales spikes are averaged out.
-            Spot cover = stock value ÷ this month&apos;s sales cost per week ({settings.mtdDays} days in MTD).
+            Spot cover = stock value ÷ this month&apos;s sales cost per week ({mtdDays} days in MTD, from the data date).
             Negative stock counts as zero.
           </p>
         </>

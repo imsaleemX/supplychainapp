@@ -42,13 +42,13 @@ export default function VendorPage({
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [limit, setLimit] = useState(PAGE_SIZE);
-  // Remember which item is open by its code, and look it up in the latest
-  // numbers, so the panel stays correct when settings or the data change.
-  const [openCode, setOpenCode] = useState<string | null>(null);
-  const close = useCallback(() => setOpenCode(null), []);
+  // Remember which item is open by its unique row key, and look it up in the
+  // latest numbers, so the panel stays correct when settings or the data change.
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const close = useCallback(() => setOpenKey(null), []);
 
   const ranked = useMemo(() => rankItems(v.items, okAfterWeeks), [v.items, okAfterWeeks]);
-  const open = openCode === null ? null : (ranked.find((r) => r.item.code === openCode) ?? null);
+  const open = openKey === null ? null : (ranked.find((r) => r.key === openKey) ?? null);
   const orderSoon = ranked.filter((r) => r.group === "order-by").length;
   const maxWeekly = useMemo(() => Math.max(0, ...ranked.map((r) => r.plan.weeklyDemand)), [ranked]);
   const counts = {
@@ -122,11 +122,11 @@ export default function VendorPage({
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-100">
-            {rows.slice(0, limit).map((r, i) => (
+            {rows.slice(0, limit).map((r) => (
               <tr
-                key={`${r.item.code}-${i}`}
-                onClick={() => setOpenCode(r.item.code)}
-                className={`cursor-pointer hover:bg-violet-50 ${GROUP_ROW[r.group]} ${open?.item.code === r.item.code ? "bg-violet-50" : ""}`}
+                key={r.key}
+                onClick={() => setOpenKey(r.key)}
+                className={`cursor-pointer hover:bg-violet-50 ${GROUP_ROW[r.group]} ${open?.key === r.key ? "bg-violet-50" : ""}`}
               >
                 <td className="px-3 py-2 text-center text-amber-500" title={r.fastSeller ? "Fast seller (top 20%)" : undefined}>
                   {r.fastSeller ? "★" : ""}

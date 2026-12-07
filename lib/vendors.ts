@@ -4,13 +4,21 @@
 import { plan, type Item, type Plan } from "./cover.ts";
 import { leadTimeFor, planSettingsFor, type AppSettings, type Country } from "./settings.ts";
 
-/** An item is "order soon" when its last order date is within this many weeks. */
-export const SOON_WEEKS = 4;
-
-/** red = has urgent items, amber = something to order within 4 weeks, grey = ok. */
+/**
+ * red = has items to order now, amber = something to order within the next
+ * "order cover" weeks (the same cut-off as the "Order by" rows), grey = ok.
+ */
 export type Health = "urgent" | "soon" | "ok";
 
-export type PlannedItem = { item: Item; plan: Plan };
+export type PlannedItem = {
+  /**
+   * Unique id for the row within its vendor: item code + name, plus a counter
+   * when the same code and name appear twice (or the file has no Item Code column).
+   */
+  key: string;
+  item: Item;
+  plan: Plan;
+};
 
 export type VendorSummary = {
   name: string;
@@ -19,7 +27,7 @@ export type VendorSummary = {
   items: PlannedItem[];
   /** Items past their last order date ("Order now"). */
   urgent: number;
-  /** Items whose last order date is within the next 4 weeks. */
+  /** Items whose last order date is within the next "order cover" weeks. */
   soon: number;
   /** Items with no stock that are still selling. */
   outOfStock: number;
@@ -40,8 +48,8 @@ export type Totals = {
 export const isOutOfStock = (p: Plan) =>
   p.stockQty <= 0 && (p.action === "Order now" || p.action === "Order by");
 
-const isSoon = (p: Plan) =>
-  p.action === "Order by" && p.weeksUntilOrder !== null && p.weeksUntilOrder <= SOON_WEEKS;
+const isSoon = (p: Plan, withinWeeks: number) =>
+  p.action === "Order by" && p.weeksUntilOrder !== null && p.weeksUntilOrder <= withinWeeks;
 
 // ---------- Item ranking on the vendor page (issue #4) ----------
 
@@ -115,6 +123,7 @@ export function summariseVendors(
   dataDate: string,
 ): { vendors: VendorSummary[]; totals: Totals } {
   const byVendor = new Map<string, VendorSummary>();
+  const seen = new Map<string, number>();
 
   for (const item of items) {
     let v = byVendor.get(item.vendor);
@@ -135,12 +144,15 @@ export function summariseVendors(
       byVendor.set(item.vendor, v);
     }
     const p = plan(item, planSettingsFor(item.vendor, settings, dataDate));
-    v.items.push({ item, plan: p });
+    const base = `${item.vendor}\u0000${item.code}\u0000${item.name}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    v.items.push({ key: n === 1 ? base : `${base}\u0000${n}`, item, plan: p });
     if (p.action === "Order now") {
       v.urgent++;
       v.orderValue += p.suggestedValue;
     }
-    if (isSoon(p)) v.soon++;
+    if (isSoon(p, settings.orderCoverWeeks)) v.soon++;
     if (isOutOfStock(p)) v.outOfStock++;
     v.salesAtRisk += p.salesAtRisk;
   }
