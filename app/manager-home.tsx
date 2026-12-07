@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { resolveDataDate } from "@/lib/settings";
 import { clearUpload, isBuiltInData, SAMPLE_LABEL, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
 import {
@@ -55,13 +55,31 @@ export default function ManagerHome() {
     else window.history.replaceState(null, "", url);
   }
 
-  const openView = (v: ListView) => setAddress((p) => p.set("view", v));
-  const closeView = useCallback(() => setAddress((p) => p.delete("view"), false), []);
+  // Opening a list adds one step to the browser history; closing it with ✕ or
+  // Esc steps back again, so the Back button isn't left with a duplicate step.
+  // A list opened from a link or a refresh has no step of ours to undo.
+  const openedByClick = useRef(false);
+  const openView = (v: ListView) => {
+    openedByClick.current = true;
+    setAddress((p) => p.set("view", v));
+  };
+  const closeView = useCallback(() => {
+    if (openedByClick.current) {
+      openedByClick.current = false;
+      window.history.back();
+    } else {
+      setAddress((p) => p.delete("view"), false);
+    }
+  }, []);
 
   function selectVendor(name: string) {
     // Clicking the vendor already in the address adds no extra Back step.
     const p = new URLSearchParams(window.location.search);
-    if (p.get("vendor") !== name || p.has("view")) {
+    if (p.has("view")) {
+      // Leaving a list for a vendor: replace the list's step, so Back returns to where the list was opened.
+      openedByClick.current = false;
+      window.history.replaceState(null, "", `?vendor=${encodeURIComponent(name)}`);
+    } else if (p.get("vendor") !== name) {
       window.history.pushState(null, "", `?vendor=${encodeURIComponent(name)}`);
     }
     // On a phone the vendor page sits below the list: bring it into view.

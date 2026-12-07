@@ -132,6 +132,7 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
             2026 is scaled up to a full year: {num(item.qty26)} sold by {shortDate(isoToDate(dataDate))}. 2027 repeats last
             year&apos;s growth (2025 → 2026): 2027 = 2026 × (1 {growth >= 0 ? "+" : "−"} {Math.abs(growth)}%).
             {growth === 0 && item.qty25 <= 0 && " No sales in 2025, so no growth is assumed."}
+            {growth === 0 && item.qty25 > 0 && item.qty26 <= 0 && " No sales in 2026 so far, so no growth is assumed."}
             {(plan.growth === 1 || plan.growth === -0.5) && " Growth is capped at −50% … +100%."}
           </p>
         </section>

@@ -250,7 +250,9 @@ export const LIST_VIEWS: Record<ListView, { title: string; explain: string; metr
   },
 };
 
-export const isListView = (v: string | null): v is ListView => v !== null && v in LIST_VIEWS;
+/** Only the five real list names count (not built-in names such as "toString"). */
+export const isListView = (v: string | null): v is ListView =>
+  v !== null && Object.prototype.hasOwnProperty.call(LIST_VIEWS, v);
 
 /** The items behind one dashboard number, sorted the way the list shows them. */
 export function listFor(view: ListView, items: RankedItem[]): RankedItem[] {

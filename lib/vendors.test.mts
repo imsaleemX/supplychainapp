@@ -174,4 +174,7 @@ test("dashboard lists are sorted: biggest sales at risk first; order soon by dat
   assert.deepEqual(risks, [...risks].sort((a, b) => b - a));
   assert.ok(isListView("out-of-stock"));
   assert.ok(!isListView("nonsense"));
+  for (const builtIn of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+    assert.ok(!isListView(builtIn), builtIn);
+  }
 });

@@ -33,7 +33,7 @@
 
 **Acceptance criteria**
 - [ ] **Annualise 2026:** given an item with Qty'26 = 300 on data date 7 Dec 2026, annualised 2026 = 300 ÷ (341/365) ≈ 321.
-- [ ] **Growth:** given Qty'24 = 100, '25 = 150, '26 annualised = 225, growth = compound yearly growth from the first selling year = +50%. Growth is limited to −50%…+100%.
+- [ ] **Growth:** given Qty'25 = 150 and '26 annualised = 225, growth = last year's growth (2026 vs 2025) = +50%, repeated for 2027. Growth is limited to −50%…+100%. *(Changed 7 Dec 2026 at the owner's request; it was the compound growth since the first selling year.)*
 - [ ] **One year of history:** given an item with sales in only one year, growth = 0%.
 - [ ] **Forecast:** forecast 2027 = annualised 2026 × (1 + growth), and weekly demand = forecast ÷ 52.
 - [ ] **Order quantity:** given weekly demand 10, lead time 19, safety 10, order cover 13, stock 50 and on order 0, suggested qty = 10 × 42 − 50 = 370.
