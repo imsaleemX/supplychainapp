@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { covers } from "@/lib/cover";
-import { suggest } from "@/lib/explain";
+import { lateText, suggest } from "@/lib/explain";
 import { isoToDate, leadTimeFor } from "@/lib/settings";
 import { addToDraft, removeFromDraft, useDrafts, useSettings } from "@/lib/store";
 import type { RankedItem } from "@/lib/vendors";
@@ -22,7 +22,7 @@ export function ActionBadge({ r }: { r: RankedItem }) {
       return (
         <span className="whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">
           ORDER NOW
-          {p.weeksUntilOrder! < -0.5 && <span className="font-normal"> · {Math.round(-p.weeksUntilOrder!)} wks late</span>}
+          {lateText(-p.weeksUntilOrder!) && <span className="font-normal"> · {lateText(-p.weeksUntilOrder!)}</span>}
         </span>
       );
     case "order-by":
@@ -142,18 +142,50 @@ function OrderSuggestion({ r }: { r: RankedItem }) {
     safetyWeeks: settings.safetyWeeks,
     orderCoverWeeks: settings.orderCoverWeeks,
   });
+  const inDraft = drafts[r.item.vendor]?.[r.key];
+  const suggestedQty = s.kind === "order" ? s.qty : 0;
+
+  // Shown whenever the item is in the draft, even if it no longer needs ordering,
+  // so a line can always be removed or brought up to date.
+  const draftRow = inDraft && (
+    <div className="mt-4 space-y-2 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="font-medium text-emerald-700">
+          ✓ In {r.item.vendor}&apos;s draft order ({num(inDraft.qty)} units)
+        </span>
+        <button onClick={() => removeFromDraft(r.item.vendor, r.key)} className="text-zinc-500 underline hover:text-zinc-800">
+          Remove
+        </button>
+      </div>
+      {suggestedQty > 0 && suggestedQty !== inDraft.qty && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md bg-amber-50 px-3 py-2 text-amber-800">
+          <span>The suggestion is now {num(suggestedQty)} units.</span>
+          <button
+            onClick={() => addToDraft(r.item.vendor, r.key, { ...inDraft, qty: suggestedQty, unitCost: r.item.unitCost })}
+            className="font-medium underline hover:text-amber-950"
+          >
+            Update to {num(suggestedQty)}
+          </button>
+        </div>
+      )}
+      {suggestedQty <= 0 && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-800">This item no longer needs ordering. Consider removing it.</p>
+      )}
+    </div>
+  );
 
   if (s.kind === "none") {
     return (
       <section className="mt-6 rounded-lg border border-zinc-200 p-4">
         <h3 className="text-sm font-semibold text-zinc-900">Order suggestion</h3>
         <p className="mt-1 text-sm text-zinc-600">{s.reason}</p>
+        {draftRow}
       </section>
     );
   }
 
-  const inDraft = drafts[r.item.vendor]?.[r.key];
   const late = s.when.now;
+  const lateNote = s.when.now ? lateText(s.when.weeksLate) : "";
   return (
     <section className={`mt-6 rounded-lg border p-4 ${late ? "border-red-200 bg-red-50" : "border-zinc-200"}`}>
       <h3 className="text-sm font-semibold text-zinc-900">Order suggestion</h3>
@@ -162,9 +194,7 @@ function OrderSuggestion({ r }: { r: RankedItem }) {
         <span className="text-sm text-zinc-600">({compact(s.value)} at cost)</span>
       </p>
       <p className={`mt-1 text-sm font-semibold ${late ? "text-red-700" : "text-zinc-800"}`}>
-        {s.when.now
-          ? `Place order: NOW${s.when.weeksLate >= 0.5 ? ` (${Math.round(s.when.weeksLate)} wks late)` : ""}`
-          : `Place order by ${shortDate(s.when.date)}`}
+        {s.when.now ? `Place order: NOW${lateNote ? ` (${lateNote})` : ""}` : `Place order by ${shortDate(s.when.date)}`}
       </p>
       {s.risk && s.risk.weeksOutOfStock > 0 && (
         <p className="mt-1 text-sm text-red-700">
@@ -175,15 +205,8 @@ function OrderSuggestion({ r }: { r: RankedItem }) {
         <span className="font-semibold text-zinc-700">Why: </span>
         {s.why}
       </p>
-      <div className="mt-4">
-        {inDraft ? (
-          <div className="flex items-center gap-3 text-sm">
-            <span className="font-medium text-emerald-700">✓ In {r.item.vendor}&apos;s draft order ({num(inDraft.qty)} units)</span>
-            <button onClick={() => removeFromDraft(r.item.vendor, r.key)} className="text-zinc-500 underline hover:text-zinc-800">
-              Remove
-            </button>
-          </div>
-        ) : (
+      {draftRow || (
+        <div className="mt-4">
           <button
             disabled={s.qty <= 0}
             onClick={() =>
@@ -193,8 +216,8 @@ function OrderSuggestion({ r }: { r: RankedItem }) {
           >
             {s.qty > 0 ? "Add to order" : "Nothing to order yet"}
           </button>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dayOfYear, plan, type Item, type PlanSettings } from "./cover.ts";
-import { suggest, whyLine } from "./explain.ts";
+import { lateText, suggest, whyLine } from "./explain.ts";
 
 const DATA_DATE = new Date(Date.UTC(2026, 11, 7));
 const S: PlanSettings = { leadTimeWeeks: 19, safetyWeeks: 10, orderCoverWeeks: 13, dataDate: DATA_DATE };
@@ -59,7 +59,7 @@ test("enough stock for the whole target: nothing to order yet, the reason says s
   assert.equal(s.kind, "order");
   if (s.kind !== "order") return;
   assert.equal(s.qty, 0);
-  assert.match(s.why, /= -80 \(nothing to order yet\)$/);
+  assert.match(s.why, /= −80 \(nothing to order yet\)$/);
 });
 
 test("liquidate and no-demand items get no order, with a reason", () => {
@@ -67,4 +67,24 @@ test("liquidate and no-demand items get no order, with a reason", () => {
   assert.equal(liq.kind, "none");
   const none = suggest(plan(steady(0, { stockQty: 0, salesCost90: 0 }), S), S);
   assert.equal(none.kind, "none");
+});
+
+test("why line adds up with part units in stock (50.5)", () => {
+  const p = plan(steady(10, { stockQty: 50.5 }), S);
+  assert.equal(p.suggestedQty, 370); // 420 − 50.5 = 369.5, rounded up
+  assert.match(whyLine(p, S), /≈ 420 − 50\.5 stock − 0 on order = 369\.5, rounded up to 370$/);
+});
+
+test("why line adds up when the target is fractional and stock is a part unit", () => {
+  // 9.983/wk × 42 = 419.3 target, 0.4 in stock → 418.9 → order 419
+  const p = plan(steady(419.3 / 42, { stockQty: 0.4 }), S);
+  assert.equal(p.suggestedQty, 419);
+  assert.match(whyLine(p, S), /≈ 419\.3 − 0\.4 stock − 0 on order = 418\.9, rounded up to 419$/);
+});
+
+test("weeks late: '1 wk', 'N wks', nothing under half a week", () => {
+  assert.equal(lateText(0.4), "");
+  assert.equal(lateText(0.5), "1 wk late");
+  assert.equal(lateText(1.2), "1 wk late");
+  assert.equal(lateText(24), "24 wks late");
 });
