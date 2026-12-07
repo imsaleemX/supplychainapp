@@ -10,12 +10,13 @@ import {
   buildOrder,
   orderFileName,
   orderSheetRows,
+  lineValue,
   orderTotal,
   parseOrders,
   parseQty,
   prefillLines,
 } from "./orders.ts";
-import { buildXlsx, columnName } from "./xlsx.ts";
+import { buildXlsx, columnName, safeSheetName } from "./xlsx.ts";
 
 const DATE = "2026-12-07";
 const DAYS = dayOfYear(new Date(Date.UTC(2026, 11, 7)));
@@ -97,4 +98,40 @@ test("saved orders: broken orders and lines are dropped", () => {
   const parsed = parseOrders([good, "abc", { ...good, id: 3 }, { ...good, lines: [{ ...good.lines[0], qty: "x" }] }]);
   assert.deepEqual(parsed, [good]);
   assert.deepEqual(parseOrders({ not: "a list" }), []);
+});
+
+test("each row adds up from the unit cost shown, and the total is the sum of the rows", () => {
+  const lines = [
+    { code: "A", name: "a", qty: 1000, unitCost: 0.125 },
+    { code: "B", name: "b", qty: 3, unitCost: 1.005 },
+    { code: "C", name: "c", qty: 7, unitCost: 2.3333 },
+  ];
+  const rows = orderSheetRows(lines);
+  for (const row of rows.slice(1, -1)) {
+    const [, , qty, unit, value] = row as [string, string, number, number, number];
+    assert.equal(value, Math.round(qty * unit * 100) / 100);
+  }
+  assert.equal(rows[1][3], 0.13);
+  assert.equal(rows[1][4], 130);
+  const sum = rows.slice(1, -1).reduce((t, r) => t + (r[4] as number), 0);
+  assert.equal(rows.at(-1)![4], Math.round(sum * 100) / 100);
+  assert.equal(lineValue(lines[0]), 130);
+});
+
+test("Excel money columns get a two-decimal format; the header is bold", async () => {
+  const { unzipSync, strFromU8 } = await import("fflate");
+  const file = buildXlsx(orderSheetRows([{ code: "A", name: "a", qty: 2, unitCost: 5 }]), "V", { moneyColumns: [3, 4] });
+  const sheet = strFromU8(unzipSync(file)["xl/worksheets/sheet1.xml"]);
+  assert.match(sheet, /<c r="A1" t="inlineStr" s="1">/);
+  assert.match(sheet, /<c r="D2" s="2"><v>5<\/v><\/c>/);
+  assert.match(sheet, /<c r="C2"><v>2<\/v><\/c>/);
+});
+
+test("sheet names follow Excel's rules", () => {
+  assert.equal(safeSheetName("Vendor A"), "Vendor A");
+  assert.equal(safeSheetName("'Quoted' Co'"), "Quoted' Co");
+  assert.equal(safeSheetName("A/B:C*D?"), "A B C D");
+  assert.equal(safeSheetName("x".repeat(40)).length, 31);
+  assert.equal(Array.from(safeSheetName("😀".repeat(40))).length, 31); // no half emoji
+  assert.equal(safeSheetName("'''"), "Sheet1");
 });

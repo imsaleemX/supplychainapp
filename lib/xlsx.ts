@@ -22,21 +22,43 @@ export function columnName(i: number): string {
   return name;
 }
 
-function cellXml(value: Cell, ref: string, bold: boolean): string {
-  const style = bold ? ' s="1"' : "";
+// Cell styles (see styles.xml below): 0 = normal, 1 = bold header, 2 = money "#,##0.00".
+function cellXml(value: Cell, ref: string, styleIndex: number): string {
+  const style = styleIndex ? ` s="${styleIndex}"` : "";
   if (value === null || value === "") return "";
   if (typeof value === "number" && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
   return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${esc(String(value))}</t></is></c>`;
 }
 
-/** Builds an .xlsx file. The first row is the header (bold). */
-export function buildXlsx(rows: Cell[][], sheetName = "Order", columnWidths: number[] = []): Uint8Array {
-  const safeName = esc(sheetName.replace(/[\\/?*[\]:]/g, " ").slice(0, 31)) || "Sheet1";
+/**
+ * Excel sheet names: at most 31 characters, none of \ / ? * [ ] :, and no
+ * apostrophe at the start or end. Cut by whole characters, not half an emoji.
+ */
+export function safeSheetName(name: string): string {
+  const cleaned = name.replace(/[\\/?*[\]:]/g, " ").replace(/\s+/g, " ").trim().replace(/^'+|'+$/g, "").trim();
+  const short = Array.from(cleaned).slice(0, 31).join("").replace(/'+$/, "").trim();
+  return short || "Sheet1";
+}
+
+/** Builds an .xlsx file. The first row is the header (bold); money columns get two decimals. */
+export function buildXlsx(
+  rows: Cell[][],
+  sheetName = "Order",
+  { columnWidths = [], moneyColumns = [] }: { columnWidths?: number[]; moneyColumns?: number[] } = {},
+): Uint8Array {
+  const safeName = esc(safeSheetName(sheetName));
   const cols = columnWidths.length
     ? `<cols>${columnWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`
     : "";
   const sheetRows = rows
-    .map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cellXml(v, `${columnName(c)}${r + 1}`, r === 0)).join("")}</row>`)
+    .map(
+      (row, r) =>
+        `<row r="${r + 1}">${row
+          .map((v, c) =>
+            cellXml(v, `${columnName(c)}${r + 1}`, r === 0 ? 1 : typeof v === "number" && moneyColumns.includes(c) ? 2 : 0),
+          )
+          .join("")}</row>`,
+    )
     .join("");
 
   const files: Record<string, string> = {
@@ -72,8 +94,9 @@ export function buildXlsx(rows: Cell[][], sheetName = "Order", columnWidths: num
       '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
       '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
       '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-      '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
-      '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>' +
+      '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+      '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+      '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>' +
       "</styleSheet>",
     "xl/worksheets/sheet1.xml":
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
