@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { readSheet } from "read-excel-file/browser";
 import { rowsToItems, type Item } from "./cover.ts";
+import { parseDrafts, type DraftLine, type Drafts } from "./drafts.ts";
 import { DEFAULT_APP_SETTINGS, parseSettings, type AppSettings } from "./settings.ts";
 
 const KEY_ITEMS = "cover-dashboard:items";
@@ -177,16 +178,7 @@ export function useSettings(): AppSettings {
 
 const KEY_DRAFTS = "orders:drafts";
 
-export type DraftLine = {
-  code: string;
-  name: string;
-  /** Suggested quantity when the line was added; editable in the draft order. */
-  qty: number;
-  unitCost: number;
-};
-
-/** Vendor name → row key → line. */
-export type Drafts = Record<string, Record<string, DraftLine>>;
+export type { DraftLine, Drafts };
 
 const NO_DRAFTS: Drafts = {};
 
@@ -194,8 +186,8 @@ const draftStore = createStore<Drafts>(NO_DRAFTS, () => {
   try {
     const saved = localStorage.getItem(KEY_DRAFTS);
     if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed && typeof parsed === "object") draftStore.set(parsed);
+      // Only well-formed lines are kept, so broken saved data can't show "NaN units".
+      draftStore.set(parseDrafts(JSON.parse(saved)));
     }
   } catch {
     // Broken saved drafts: start empty.
