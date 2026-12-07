@@ -1,10 +1,21 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { resolveDataDate } from "@/lib/settings";
 import { clearUpload, isBuiltInData, SAMPLE_LABEL, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
-import { openOrdersFor, summariseVendors, type Health, type VendorSummary } from "@/lib/vendors";
+import {
+  isListView,
+  LIST_VIEWS,
+  listFor,
+  openOrdersFor,
+  rankItems,
+  summariseVendors,
+  type Health,
+  type ListView,
+  type VendorSummary,
+} from "@/lib/vendors";
+import ItemList from "./item-list";
 import VendorPage from "./vendor-page";
 
 const compact = (n: number) =>
@@ -29,11 +40,28 @@ export default function ManagerHome() {
   const [search, setSearch] = useState("");
   // The picked vendor lives in the address (?vendor=…), so a refresh or the
   // Back button keeps it. Changing it does not reload the page.
-  const selected = useSearchParams().get("vendor");
+  const params = useSearchParams();
+  const selected = params.get("vendor");
+  // The list behind a dashboard number (?view=out-of-stock …), also in the address.
+  const viewParam = params.get("view");
+  const view: ListView | null = isListView(viewParam) ? viewParam : null;
+
+  function setAddress(change: (p: URLSearchParams) => void, push = true) {
+    const p = new URLSearchParams(window.location.search);
+    change(p);
+    const query = p.toString();
+    const url = query ? `?${query}` : window.location.pathname;
+    if (push) window.history.pushState(null, "", url);
+    else window.history.replaceState(null, "", url);
+  }
+
+  const openView = (v: ListView) => setAddress((p) => p.set("view", v));
+  const closeView = useCallback(() => setAddress((p) => p.delete("view"), false), []);
 
   function selectVendor(name: string) {
     // Clicking the vendor already in the address adds no extra Back step.
-    if (new URLSearchParams(window.location.search).get("vendor") !== name) {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get("vendor") !== name || p.has("view")) {
       window.history.pushState(null, "", `?vendor=${encodeURIComponent(name)}`);
     }
     // On a phone the vendor page sits below the list: bring it into view.
@@ -55,6 +83,13 @@ export default function ManagerHome() {
     () => (data.status === "ready" && dataDate ? summariseVendors(data.items, settings, dataDate, onOrder) : null),
     [data, settings, dataDate, onOrder],
   );
+
+  // Every item, ranked, for the lists behind the dashboard numbers.
+  const allRanked = useMemo(
+    () => summary?.vendors.flatMap((v) => rankItems(v.items, settings.orderCoverWeeks)) ?? [],
+    [summary, settings.orderCoverWeeks],
+  );
+  const listRows = useMemo(() => (view ? listFor(view, allRanked) : []), [view, allRanked]);
 
   const q = search.trim().toLowerCase();
   const vendors = summary?.vendors.filter((v) => !q || v.name.toLowerCase().includes(q)) ?? [];
@@ -130,10 +165,10 @@ export default function ManagerHome() {
         <>
           {/* KPI tiles */}
           <section className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Tile label="Sales at risk" value={compact(summary.totals.salesAtRisk)} sub="lost while out of stock, even if we order today" tone="text-red-700" />
-            <Tile label="Out of stock" value={summary.totals.outOfStock.toLocaleString()} sub="items with no stock that are still selling" tone="text-red-700" />
-            <Tile label="Order now" value={summary.totals.orderNow.toLocaleString()} sub="items past their last order date" tone="text-amber-700" />
-            <Tile label="Suggested order value" value={compact(summary.totals.orderValue)} sub="at cost, for the Order now items" />
+            <Tile label="Sales at risk" value={compact(summary.totals.salesAtRisk)} sub="lost while out of stock, even if we order today" tone="text-red-700" onClick={() => openView("sales-at-risk")} />
+            <Tile label="Out of stock" value={summary.totals.outOfStock.toLocaleString()} sub="items with no stock that are still selling" tone="text-red-700" onClick={() => openView("out-of-stock")} />
+            <Tile label="Order now" value={summary.totals.orderNow.toLocaleString()} sub="items past their last order date" tone="text-amber-700" onClick={() => openView("order-now")} />
+            <Tile label="Suggested order value" value={compact(summary.totals.orderValue)} sub="at cost, for the Order now items" onClick={() => openView("order-value")} />
           </section>
 
           <div className="mt-6 grid gap-6 md:grid-cols-[320px_1fr]">
@@ -186,6 +221,17 @@ export default function ManagerHome() {
           </div>
         </>
       )}
+      {view && dataDate && summary && (
+        <ItemList
+          title={LIST_VIEWS[view].title}
+          explain={LIST_VIEWS[view].explain}
+          metric={LIST_VIEWS[view].metric}
+          rows={listRows}
+          dataDate={dataDate}
+          onClose={closeView}
+          onVendor={selectVendor}
+        />
+      )}
     </main>
   );
 }
@@ -206,13 +252,19 @@ function Legend({ health, text }: { health: Health; text: string }) {
   );
 }
 
-function Tile(props: { label: string; value: string; sub: string; tone?: string }) {
+function Tile(props: { label: string; value: string; sub: string; tone?: string; onClick: () => void }) {
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-4">
-      <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">{props.label}</div>
+    <button
+      onClick={props.onClick}
+      className="group rounded-lg border border-zinc-200 bg-white p-4 text-left transition hover:border-violet-400 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-violet-600"
+    >
+      <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-zinc-500">
+        {props.label}
+        <span className="normal-case tracking-normal text-violet-700 opacity-0 transition group-hover:opacity-100">View list →</span>
+      </div>
       <div className={`mt-1 text-2xl font-bold tabular-nums ${props.tone ?? "text-zinc-900"}`}>{props.value}</div>
       <div className="mt-1 text-xs text-zinc-500">{props.sub}</div>
-    </div>
+    </button>
   );
 }
 

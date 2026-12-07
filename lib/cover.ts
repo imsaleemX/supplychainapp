@@ -185,21 +185,23 @@ export function annualise(qtyYtd: number, dataDate: Date): number {
 }
 
 /**
- * Average yearly growth (compound), from the first year the item sold to the
- * latest year. Example: 100 → 150 → 225 is +50% a year.
- * Compound growth is used (not the average of each year's % change) so that a
- * big jump followed by a drop doesn't look like strong growth.
- * One year of sales (or none, or nothing sold in the latest year) = 0%.
- * The result is limited to −50%…+100%.
+ * Growth used for next year's forecast: last year's growth, repeated
+ * (owner's rule). Last year = the latest year (2026, scaled to a full year)
+ * compared with the year before (2025). Example: 1,057 → 2,005 is +90%, so
+ * 2027 = 2,005 × 1.9. Earlier years are shown on the chart but don't change it.
+ * If either of the two years had no sales, growth is 0% (the item is new or
+ * restarted, so there is no growth to repeat). Limited to −50%…+100%.
  */
 export function yearlyGrowth(yearly: number[]): number {
-  const first = yearly.findIndex((q) => q > 0);
-  const lastIndex = yearly.length - 1;
-  const last = yearly[lastIndex];
-  if (first < 0 || first === lastIndex || last <= 0) return 0;
-  const years = lastIndex - first;
-  const growth = Math.pow(last / yearly[first], 1 / years) - 1;
-  return Math.min(MAX_GROWTH, Math.max(MIN_GROWTH, growth));
+  const last = yearly[yearly.length - 1];
+  const previous = yearly[yearly.length - 2];
+  if (!(last > 0) || !(previous > 0)) return 0;
+  return Math.min(MAX_GROWTH, Math.max(MIN_GROWTH, last / previous - 1));
+}
+
+/** Each year's change against the year before (null when the year before had no sales). */
+export function yearOnYear(yearly: number[]): (number | null)[] {
+  return yearly.map((q, i) => (i > 0 && yearly[i - 1] > 0 ? q / yearly[i - 1] - 1 : null));
 }
 
 /** An open order's cover in weeks, arriving `etaWeeks` from now (null = already here). */
