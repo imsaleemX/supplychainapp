@@ -3,7 +3,8 @@
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { resolveDataDate } from "@/lib/settings";
-import { clearUpload, uploadExcel, useData, useSettings } from "@/lib/store";
+import { onOrderByKey } from "@/lib/orders";
+import { clearUpload, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
 import { summariseVendors, type Health, type VendorSummary } from "@/lib/vendors";
 import VendorPage from "./vendor-page";
 
@@ -44,9 +45,13 @@ export default function ManagerHome() {
 
   const dataDate = data.status === "ready" ? resolveDataDate(settings, data.meta.uploadDate) : null;
 
+  // Confirmed orders that are not received yet count as stock already coming.
+  const orders = useOrders();
+  const onOrder = useMemo(() => onOrderByKey(orders), [orders]);
+
   const summary = useMemo(
-    () => (data.status === "ready" && dataDate ? summariseVendors(data.items, settings, dataDate) : null),
-    [data, settings, dataDate],
+    () => (data.status === "ready" && dataDate ? summariseVendors(data.items, settings, dataDate, onOrder) : null),
+    [data, settings, dataDate, onOrder],
   );
 
   const q = search.trim().toLowerCase();

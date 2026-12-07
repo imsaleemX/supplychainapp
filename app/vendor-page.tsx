@@ -10,7 +10,7 @@ import {
 } from "@/lib/vendors";
 import { prefillLines } from "@/lib/orders";
 import { setDraft, todayIso, useDrafts } from "@/lib/store";
-import ItemPanel, { ActionBadge } from "./item-panel";
+import ItemPanel, { ActionBadge, OnOrderBadge } from "./item-panel";
 import OrderDraft from "./order-draft";
 
 const PAGE_SIZE = 50;
@@ -143,7 +143,10 @@ export default function VendorPage({
                 </td>
                 <td className="max-w-80 px-3 py-2">
                   <div className="truncate text-zinc-900" title={r.item.name}>{r.item.name}</div>
-                  <div className="font-mono text-xs text-zinc-400">{r.item.code}</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs text-zinc-400">{r.item.code}</span>
+                    {r.onOrder && <OnOrderBadge qty={r.onOrder.qty} eta={r.onOrder.eta} />}
+                  </div>
                 </td>
                 <td className="px-3 py-2">
                   <div className="flex items-center gap-2">

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   addWeeks,
@@ -166,8 +167,12 @@ export default function OrderDraft({
               Placed {isoDate(confirmed.placedDate)} · expected in the warehouse{" "}
               <span className="font-semibold">{isoDate(confirmed.eta)}</span>
             </p>
-            <p className="mt-4 rounded-md bg-zinc-50 px-3 py-2 text-zinc-500">
-              Open orders, and counting them as incoming stock, come next (issue #8).
+            <p className="mt-4 rounded-md bg-zinc-50 px-3 py-2 text-zinc-600">
+              These quantities now count as stock that is coming, until you mark the order received on the{" "}
+              <Link href="/orders" className="font-medium text-violet-700 hover:underline">
+                Open orders
+              </Link>{" "}
+              page.
             </p>
             <button onClick={onClose} className="mt-5 rounded-md bg-violet-700 px-4 py-2 font-medium text-white hover:bg-violet-800">
               Done

@@ -7,14 +7,17 @@ import { DEFAULT_APP_SETTINGS } from "./settings.ts";
 import { rankItems, summariseVendors } from "./vendors.ts";
 import {
   addWeeks,
+  daysOverdue,
   buildOrder,
   orderFileName,
   orderSheetRows,
   lineValue,
+  onOrderByKey,
   orderTotal,
   parseOrders,
   parseQty,
   prefillLines,
+  withStatus,
 } from "./orders.ts";
 import { buildXlsx, columnName, safeSheetName } from "./xlsx.ts";
 
@@ -134,4 +137,56 @@ test("sheet names follow Excel's rules", () => {
   assert.equal(safeSheetName("x".repeat(40)).length, 31);
   assert.equal(Array.from(safeSheetName("😀".repeat(40))).length, 31); // no half emoji
   assert.equal(safeSheetName("'''"), "Sheet1");
+});
+
+// ---------- issue #8: open orders ----------
+
+const openOrder = (id: string, eta: string, qty: number, status: "open" | "received" = "open") => ({
+  id, vendor: "Vendor A", placedDate: "2026-12-07", leadTimeWeeks: 19, eta, status,
+  lines: [{ key: "k-now", code: "C-now", name: "now", qty, unitCost: 5 }],
+});
+
+test("open orders add up per item, with the earliest ETA; received orders don't count", () => {
+  const m = onOrderByKey([
+    openOrder("o1", "2027-04-19", 100),
+    openOrder("o2", "2027-03-01", 50),
+    openOrder("o3", "2027-01-01", 999, "received"),
+  ]);
+  assert.deepEqual(m.get("k-now"), { qty: 150, eta: "2027-03-01" });
+});
+
+test("on-order quantity changes cover, last order date and suggested qty", () => {
+  const items = [item("now", 10, 50)]; // 5 wks of stock, suggested 370
+  const key = summariseVendors(items, DEFAULT_APP_SETTINGS, DATE).vendors[0].items[0].key;
+  const before = summariseVendors(items, DEFAULT_APP_SETTINGS, DATE).vendors[0];
+  const after = summariseVendors(items, DEFAULT_APP_SETTINGS, DATE, new Map([[key, { qty: 300, eta: "2027-04-19" }]])).vendors[0];
+  assert.equal(before.items[0].plan.suggestedQty, 370);
+  assert.equal(after.items[0].plan.suggestedQty, 70); // 420 − 50 − 300
+  assert.equal(after.items[0].plan.weeksLeft, 35); // (50 + 300) ÷ 10
+  assert.equal(after.items[0].plan.action, "Order by"); // no longer late
+  assert.equal(after.urgent, 0);
+  assert.deepEqual(after.items[0].onOrder, { qty: 300, eta: "2027-04-19" });
+});
+
+test("orders past their ETA and not received are overdue", () => {
+  assert.equal(daysOverdue(openOrder("o1", "2026-12-01", 1), "2026-12-07"), 6);
+  assert.equal(daysOverdue(openOrder("o1", "2026-12-07", 1), "2026-12-07"), 0);
+  assert.equal(daysOverdue(openOrder("o1", "2026-12-01", 1, "received"), "2026-12-07"), 0);
+});
+
+test("mark received (and undo) changes only that order", () => {
+  const orders = [openOrder("o1", "2027-01-01", 10), openOrder("o2", "2027-02-01", 20)];
+  const received = withStatus(orders, "o1", "received", "2026-12-07");
+  assert.equal(received[0].status, "received");
+  assert.equal(received[0].receivedDate, "2026-12-07");
+  assert.equal(received[1].status, "open");
+  assert.equal(onOrderByKey(received).get("k-now")!.qty, 20);
+  const undone = withStatus(received, "o1", "open", "2026-12-08");
+  assert.equal(undone[0].status, "open");
+  assert.equal(undone[0].receivedDate, undefined);
+});
+
+test("received date survives saving and loading", () => {
+  const saved = JSON.parse(JSON.stringify(withStatus([openOrder("o1", "2027-01-01", 10)], "o1", "received", "2026-12-07")));
+  assert.equal(parseOrders(saved)[0].receivedDate, "2026-12-07");
 });

@@ -8,6 +8,21 @@ import { addToDraft, removeFromDraft, useDrafts, useSettings } from "@/lib/store
 import type { RankedItem } from "@/lib/vendors";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "2027-04-19" → "19 Apr 2027". */
+export const isoShort = (iso: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return shortDate(new Date(Date.UTC(y, m - 1, d)));
+};
+
+/** Small badge for items with an open order (issue #8). */
+export function OnOrderBadge({ qty, eta }: { qty: number; eta: string }) {
+  return (
+    <span className="whitespace-nowrap rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800">
+      On order {Math.round(qty).toLocaleString("en-US")}, ETA {isoShort(eta)}
+    </span>
+  );
+}
+
 export const shortDate = (d: Date) =>
   `${String(d.getUTCDate()).padStart(2, "0")} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 
@@ -91,8 +106,9 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
             ✕
           </button>
         </div>
-        <div className="mt-3">
+        <div className="mt-3 flex flex-wrap gap-2">
           <ActionBadge r={r} />
+          {r.onOrder && <OnOrderBadge qty={r.onOrder.qty} eta={r.onOrder.eta} />}
         </div>
 
         <section className="mt-6">
@@ -120,7 +136,11 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
 
         <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 text-sm">
           <Fact label="Stock" value={`${num(item.stockQty)} units`} warn={item.stockQty <= 0} />
-          <Fact label="On order" value={`${num(plan.onOrderQty)} units`} />
+          <Fact
+            label="On order"
+            value={`${num(plan.onOrderQty)} units`}
+            hint={r.onOrder ? `ETA ${isoShort(r.onOrder.eta)}` : "no open orders"}
+          />
           <Fact label="Units / week" value={plan.weeklyDemand ? plan.weeklyDemand.toFixed(1) : "–"} hint="forecast demand" />
           <Fact label="Avg selling price" value={plan.avgPrice ? plan.avgPrice.toFixed(2) : "–"} />
           <Fact label="Spot cover" value={weeks(c.spot)} hint="stock ÷ this month's sales" />

@@ -2,7 +2,7 @@
 // Run with: npm test   (uses Node's built-in test runner, no extra packages)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { annualise, covers, dayOfYear, plan, yearlyGrowth, type Item, type PlanSettings } from "./cover.ts";
+import { annualise, covers, dayOfYear, plan, weeksOutOfStockBefore, yearlyGrowth, type Item, type PlanSettings } from "./cover.ts";
 
 const DATA_DATE = new Date(Date.UTC(2026, 11, 7)); // 7 Dec 2026
 const SETTINGS: PlanSettings = {
@@ -155,4 +155,21 @@ test("cover is empty with no sales, and negative stock counts as 0", () => {
   const neg = covers(item({ stockValue: -50, salesCostMtd: 70, salesCost90: 900 }), DATA_DATE);
   assert.equal(neg.spot, 0);
   assert.equal(neg.forward, 0);
+});
+
+test("sales at risk with an open order: lost weeks before it arrives still count", () => {
+  // 10/wk, 30 in stock (3 wks), 1,000 on order arriving in 19 wks → 16 wks lost
+  const eta = new Date(DATA_DATE.getTime() + 19 * 7 * 86400000);
+  const p = plan(steady(10, { stockQty: 30 }), SETTINGS, 1000, eta);
+  close(p.weeksOutOfStock, 16);
+  close(p.salesAtRisk, 16 * 10 * 20);
+  assert.equal(p.suggestedQty, 0); // still nothing more to order: 420 − 30 − 1,000 < 0
+});
+
+test("open-order timing: arrives in time, arrives late, runs out early", () => {
+  close(weeksOutOfStockBefore(19, 3, 100, 2), 0); // arrives before the shelf is empty
+  close(weeksOutOfStockBefore(19, 3, 5, 10), 7 + 4); // 3→10 empty, then 15→19 empty
+  close(weeksOutOfStockBefore(19, 3, 100, 25), 16); // arrives after the lead time
+  close(weeksOutOfStockBefore(19, 5, 0, null), 14); // no open order: as before
+  close(weeksOutOfStockBefore(19, 5, 20, null), 0); // on order without ETA: counted as stock
 });
