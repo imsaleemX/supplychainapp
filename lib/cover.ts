@@ -301,6 +301,15 @@ export function plan(
 }
 
 /**
+ * An item with nothing to manage: no stock (zero or negative) and no sales in
+ * 2026, neither this year nor in the last 90 days. Hidden from the dashboard
+ * (owner's request). It still counts for matching open orders to items.
+ */
+export function isEmptyItem(item: Item): boolean {
+  return item.stockQty <= 0 && item.qty26 <= 0 && item.salesCost90 <= 0 && item.salesCostMtd <= 0;
+}
+
+/**
  * Spot and forward cover in weeks, for the item panel (issue #5).
  * Spot cover    = stock value ÷ this month's sales cost per week. "Sales Cost MTD"
  *                 covers day 1 of the month up to the data date.
