@@ -12,7 +12,7 @@ import {
   type Status,
 } from "@/lib/cover";
 import { isoToDate, leadTimeFor, resolveDataDate } from "@/lib/settings";
-import { clearUpload, uploadExcel, useData, useSettings } from "@/lib/store";
+import { clearUpload, isBuiltInData, uploadExcel, useData, useSettings } from "@/lib/store";
 
 const STORE_SETTINGS = "cover-dashboard:settings";
 const PAGE_SIZE = 100;
@@ -213,7 +213,7 @@ export default function Dashboard() {
               onChange={(e) => e.target.files?.[0] && uploadExcel(e.target.files[0])}
             />
           </label>
-          {source && !source.startsWith("Demo") && (
+          {source && !isBuiltInData(source) && (
             <button onClick={clearUpload} className="rounded-md border border-zinc-300 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-100">
               Clear upload
             </button>

@@ -15,6 +15,11 @@ const KEY_ITEMS = "cover-dashboard:items";
 const KEY_META = "cover-dashboard:meta";
 const KEY_SETTINGS = "planning:settings";
 const DEMO_FILE = "/demo/sales-stock.xlsx";
+/** Made-up sample data, committed, so the live site shows something before an upload. */
+const SAMPLE_FILE = "/sample/sample-sales-stock.xlsx";
+export const SAMPLE_LABEL = "Sample data (made up)";
+/** True for the built-in demo or sample data (not something the user uploaded). */
+export const isBuiltInData = (label: string) => label.startsWith("Demo") || label === SAMPLE_LABEL;
 
 /** Today's date in the user's own time zone, as YYYY-MM-DD. */
 export const todayIso = () => {
@@ -80,6 +85,18 @@ async function loadSaved() {
         status: "ready",
         items,
         meta: { label: "Demo file (sales-stock.xlsx)", uploadDate: todayIso() },
+      });
+      return;
+    }
+    // Otherwise (e.g. on the live site): the made-up sample data.
+    const sample = await fetch(SAMPLE_FILE);
+    if (sample.ok) {
+      const items = await readExcel(await sample.blob());
+      dataStore.set({
+        status: "ready",
+        items,
+        // The sample is an export "as of" 7 Dec 2026.
+        meta: { label: SAMPLE_LABEL, uploadDate: "2026-12-07" },
       });
       return;
     }
