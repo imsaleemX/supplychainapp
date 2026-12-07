@@ -4,9 +4,9 @@
 // planning settings. Saved in localStorage, so it stays after a reload.
 
 import { useSyncExternalStore } from "react";
-import { createStore } from "./create-store.ts";
 import { readSheet } from "read-excel-file/browser";
 import { rowsToItems, type Item } from "./cover.ts";
+import { createStore } from "./create-store.ts";
 import { parseDrafts, type DraftLine, type Drafts } from "./drafts.ts";
 import { parseOrders, type Order } from "./orders.ts";
 import { DEFAULT_APP_SETTINGS, parseSettings, type AppSettings } from "./settings.ts";
@@ -16,6 +16,7 @@ const KEY_META = "cover-dashboard:meta";
 const KEY_SETTINGS = "planning:settings";
 const DEMO_FILE = "/demo/sales-stock.xlsx";
 
+/** Today's date in the user's own time zone, as YYYY-MM-DD. */
 export const todayIso = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
