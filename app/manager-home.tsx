@@ -35,8 +35,9 @@ export default function ManagerHome() {
 
   const q = search.trim().toLowerCase();
   const vendors = summary?.vendors.filter((v) => !q || v.name.toLowerCase().includes(q)) ?? [];
-  // Show the most urgent vendor until the manager picks one.
-  const current = summary?.vendors.find((v) => v.name === selected) ?? summary?.vendors[0] ?? null;
+  // Show the picked vendor if the search still shows it; otherwise the most
+  // urgent vendor in the (searched) list, so the panel never shows a hidden vendor.
+  const current = vendors.find((v) => v.name === selected) ?? vendors[0] ?? null;
 
   return (
     <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
