@@ -45,8 +45,12 @@ const isSoon = (p: Plan) =>
 
 // ---------- Item ranking on the vendor page (issue #4) ----------
 
-/** Items whose last order date is further away than this are shown as "ok". */
-export const OK_AFTER_WEEKS = 13;
+/**
+ * Items whose last order date is further away than this many weeks are "ok".
+ * The vendor page passes the order cover setting (default 13 weeks), so the
+ * cut-off follows Settings.
+ */
+export const DEFAULT_OK_AFTER_WEEKS = 13;
 
 /** Fast sellers = the top 20% of a vendor's items by weekly demand. */
 export const FAST_SELLER_SHARE = 0.2;
@@ -57,9 +61,9 @@ export const GROUP_ORDER: Group[] = ["order-now", "order-by", "ok", "liquidate",
 
 export type RankedItem = PlannedItem & { group: Group; fastSeller: boolean };
 
-export function groupOf(p: Plan): Group {
+export function groupOf(p: Plan, okAfterWeeks = DEFAULT_OK_AFTER_WEEKS): Group {
   if (p.action === "Order now") return "order-now";
-  if (p.action === "Order by") return p.weeksUntilOrder! <= OK_AFTER_WEEKS ? "order-by" : "ok";
+  if (p.action === "Order by") return p.weeksUntilOrder! <= okAfterWeeks ? "order-by" : "ok";
   if (p.action === "Liquidate") return "liquidate";
   return "no-demand";
 }
@@ -73,7 +77,7 @@ export const needsAction = (g: Group) => g === "order-now" || g === "order-by" |
  * ok (fastest sellers first) → liquidate (highest stock value first) → no demand.
  * Fast sellers (★) are the top 20% by weekly demand among items sold in the last 90 days.
  */
-export function rankItems(items: PlannedItem[]): RankedItem[] {
+export function rankItems(items: PlannedItem[], okAfterWeeks = DEFAULT_OK_AFTER_WEEKS): RankedItem[] {
   const selling = items
     .filter((x) => x.item.salesCost90 > 0 && x.plan.weeklyDemand > 0)
     .sort((a, b) => b.plan.weeklyDemand - a.plan.weeklyDemand);
@@ -96,7 +100,7 @@ export function rankItems(items: PlannedItem[]): RankedItem[] {
   };
 
   return items
-    .map((x) => ({ ...x, group: groupOf(x.plan), fastSeller: fast.has(x) }))
+    .map((x) => ({ ...x, group: groupOf(x.plan, okAfterWeeks), fastSeller: fast.has(x) }))
     .sort(
       (a, b) =>
         GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) ||

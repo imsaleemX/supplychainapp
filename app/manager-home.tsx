@@ -31,7 +31,10 @@ export default function ManagerHome() {
   const selected = useSearchParams().get("vendor");
 
   function selectVendor(name: string) {
-    window.history.pushState(null, "", `?vendor=${encodeURIComponent(name)}`);
+    // Clicking the vendor already in the address adds no extra Back step.
+    if (new URLSearchParams(window.location.search).get("vendor") !== name) {
+      window.history.pushState(null, "", `?vendor=${encodeURIComponent(name)}`);
+    }
     // On a phone the vendor page sits below the list: bring it into view.
     if (window.innerWidth < 768) {
       requestAnimationFrame(() => document.getElementById("vendor-panel")?.scrollIntoView({ behavior: "smooth" }));
@@ -161,7 +164,9 @@ export default function ManagerHome() {
             </aside>
 
             {/* Selected vendor: its items ranked by urgency */}
-            {current && <VendorPage key={current.name} v={current} />}
+            {current && dataDate && (
+              <VendorPage key={current.name} v={current} okAfterWeeks={settings.orderCoverWeeks} dataDate={dataDate} />
+            )}
           </div>
         </>
       )}

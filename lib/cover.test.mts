@@ -2,7 +2,7 @@
 // Run with: npm test   (uses Node's built-in test runner, no extra packages)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { annualise, dayOfYear, plan, yearlyGrowth, type Item, type PlanSettings } from "./cover.ts";
+import { annualise, covers, dayOfYear, plan, yearlyGrowth, type Item, type PlanSettings } from "./cover.ts";
 
 const DATA_DATE = new Date(Date.UTC(2026, 11, 7)); // 7 Dec 2026
 const SETTINGS: PlanSettings = {
@@ -139,4 +139,20 @@ test("stock but no sales in the last 90 days → Liquidate, no order", () => {
   const p = plan(steady(10, { stockQty: 80, salesCost90: 0 }), SETTINGS);
   assert.equal(p.action, "Liquidate");
   assert.equal(p.suggestedQty, 0);
+});
+
+test("spot cover uses this month's sales up to the data date; forward cover the 90-day sales", () => {
+  // 7 Dec: MTD sales cost 70 over 7 days = 70 a week. 90-day sales cost 1286 ≈ 100 a week.
+  const c = covers(item({ stockValue: 700, salesCostMtd: 70, salesCost90: 1286 }), DATA_DATE);
+  close(c.spot!, 10);
+  close(c.forward!, 700 / (1286 / (90 / 7)));
+});
+
+test("cover is empty with no sales, and negative stock counts as 0", () => {
+  const none = covers(item({ stockValue: 500, salesCostMtd: 0, salesCost90: 0 }), DATA_DATE);
+  assert.equal(none.spot, null);
+  assert.equal(none.forward, null);
+  const neg = covers(item({ stockValue: -50, salesCostMtd: 70, salesCost90: 900 }), DATA_DATE);
+  assert.equal(neg.spot, 0);
+  assert.equal(neg.forward, 0);
 });

@@ -1,14 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   needsAction,
   rankItems,
-  SOON_WEEKS,
   type Group,
   type RankedItem,
   type VendorSummary,
 } from "@/lib/vendors";
+import ItemPanel, { ActionBadge } from "./item-panel";
 
 const PAGE_SIZE = 50;
 
@@ -22,9 +22,6 @@ const FILTERS: { key: Filter; label: string }[] = [
 const compact = (n: number) =>
   n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const shortDate = (d: Date) => `${String(d.getUTCDate()).padStart(2, "0")} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-
 const GROUP_ROW: Record<Group, string> = {
   "order-now": "",
   "order-by": "",
@@ -33,12 +30,26 @@ const GROUP_ROW: Record<Group, string> = {
   "no-demand": "text-zinc-400",
 };
 
-export default function VendorPage({ v }: { v: VendorSummary }) {
+export default function VendorPage({
+  v,
+  okAfterWeeks,
+  dataDate,
+}: {
+  v: VendorSummary;
+  /** Last order date further away than this = "ok" (the order cover setting). */
+  okAfterWeeks: number;
+  dataDate: string;
+}) {
   const [filter, setFilter] = useState<Filter>("all");
   const [limit, setLimit] = useState(PAGE_SIZE);
-  const [open, setOpen] = useState<RankedItem | null>(null);
+  // Remember which item is open by its code, and look it up in the latest
+  // numbers, so the panel stays correct when settings or the data change.
+  const [openCode, setOpenCode] = useState<string | null>(null);
+  const close = useCallback(() => setOpenCode(null), []);
 
-  const ranked = useMemo(() => rankItems(v.items), [v.items]);
+  const ranked = useMemo(() => rankItems(v.items, okAfterWeeks), [v.items, okAfterWeeks]);
+  const open = openCode === null ? null : (ranked.find((r) => r.item.code === openCode) ?? null);
+  const orderSoon = ranked.filter((r) => r.group === "order-by").length;
   const maxWeekly = useMemo(() => Math.max(0, ...ranked.map((r) => r.plan.weeklyDemand)), [ranked]);
   const counts = {
     all: ranked.length,
@@ -70,7 +81,7 @@ export default function VendorPage({ v }: { v: VendorSummary }) {
         </div>
         <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
           <Fact label="Order now" value={String(v.urgent)} tone={v.urgent ? "text-red-700" : undefined} />
-          <Fact label={`Order within ${SOON_WEEKS} wks`} value={String(v.soon)} tone={v.soon ? "text-amber-700" : undefined} />
+          <Fact label={`Order in next ${okAfterWeeks} wks`} value={String(orderSoon)} tone={orderSoon ? "text-amber-700" : undefined} />
           <Fact label="Out of stock" value={String(v.outOfStock)} tone={v.outOfStock ? "text-red-700" : undefined} />
           <Fact label="Sales at risk" value={compact(v.salesAtRisk)} tone={v.salesAtRisk ? "text-red-700" : undefined} />
           <Fact label="Order value" value={compact(v.orderValue)} />
@@ -114,8 +125,8 @@ export default function VendorPage({ v }: { v: VendorSummary }) {
             {rows.slice(0, limit).map((r, i) => (
               <tr
                 key={`${r.item.code}-${i}`}
-                onClick={() => setOpen(r)}
-                className={`cursor-pointer hover:bg-violet-50 ${GROUP_ROW[r.group]} ${open === r ? "bg-violet-50" : ""}`}
+                onClick={() => setOpenCode(r.item.code)}
+                className={`cursor-pointer hover:bg-violet-50 ${GROUP_ROW[r.group]} ${open?.item.code === r.item.code ? "bg-violet-50" : ""}`}
               >
                 <td className="px-3 py-2 text-center text-amber-500" title={r.fastSeller ? "Fast seller (top 20%)" : undefined}>
                   {r.fastSeller ? "★" : ""}
@@ -156,7 +167,7 @@ export default function VendorPage({ v }: { v: VendorSummary }) {
         </button>
       )}
 
-      {open && <ItemPanel r={open} onClose={() => setOpen(null)} />}
+      {open && <ItemPanel r={open} dataDate={dataDate} onClose={close} />}
     </section>
   );
 }
@@ -167,62 +178,6 @@ function coverText(r: RankedItem) {
   if (w === 0) return "0";
   if (w > 999) return "999+";
   return w < 10 ? w.toFixed(1) : Math.round(w).toString();
-}
-
-function ActionBadge({ r }: { r: RankedItem }) {
-  const p = r.plan;
-  switch (r.group) {
-    case "order-now":
-      return (
-        <span className="whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">
-          ORDER NOW
-          {p.weeksUntilOrder! < -0.5 && <span className="font-normal"> · {Math.round(-p.weeksUntilOrder!)} wks late</span>}
-        </span>
-      );
-    case "order-by":
-      return (
-        <span className="whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
-          Order by {shortDate(p.lastOrderDate!)}
-        </span>
-      );
-    case "ok":
-      return <span className="text-xs text-emerald-700">ok</span>;
-    case "liquidate":
-      return (
-        <span className="whitespace-nowrap rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800">
-          Liquidate
-        </span>
-      );
-    default:
-      return <span className="text-xs text-zinc-400">no sales</span>;
-  }
-}
-
-/** Placeholder side panel: the sales chart and order suggestion come in issues #5 and #6. */
-function ItemPanel({ r, onClose }: { r: RankedItem; onClose: () => void }) {
-  return (
-    <aside
-      role="dialog"
-      aria-label={r.item.name}
-      className="fixed inset-y-0 right-0 z-20 w-full max-w-md overflow-y-auto border-l border-zinc-200 bg-white p-6 shadow-xl"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-lg font-semibold text-zinc-900">{r.item.name}</h2>
-          <p className="font-mono text-xs text-zinc-400">{r.item.code}</p>
-        </div>
-        <button onClick={onClose} aria-label="Close" className="rounded-md px-2 py-1 text-zinc-500 hover:bg-zinc-100">
-          ✕
-        </button>
-      </div>
-      <div className="mt-4">
-        <ActionBadge r={r} />
-      </div>
-      <p className="mt-6 rounded-md bg-zinc-50 px-4 py-3 text-sm text-zinc-500">
-        The yearly sales chart (issue #5) and the order suggestion with its reason (issue #6) will appear here.
-      </p>
-    </aside>
-  );
 }
 
 function Fact(props: { label: string; value: string; tone?: string }) {

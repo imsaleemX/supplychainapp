@@ -128,3 +128,10 @@ test("needs action = order now, order by, liquidate", () => {
     ["order-now", "order-by", "liquidate"],
   );
 });
+
+test("the ok cut-off follows the order cover setting", () => {
+  // 38 wks of stock → last order date in 9 wks: "order by" with 13 wks cover, "ok" with 8
+  const items = summariseVendors([item("V", 10, 380)], DEFAULT_APP_SETTINGS, DATE).vendors[0].items;
+  assert.equal(rankItems(items, 13)[0].group, "order-by");
+  assert.equal(rankItems(items, 8)[0].group, "ok");
+});
