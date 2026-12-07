@@ -4,11 +4,11 @@
 // planning settings. Saved in localStorage, so it stays after a reload.
 
 import { useSyncExternalStore } from "react";
-import { createStore } from "./create-store.ts";
 import { readSheet } from "read-excel-file/browser";
 import { rowsToItems, type Item } from "./cover.ts";
+import { createStore } from "./create-store.ts";
 import { parseDrafts, type DraftLine, type Drafts } from "./drafts.ts";
-import { parseOrders, type Order } from "./orders.ts";
+import { parseOrders, withStatus, type Order } from "./orders.ts";
 import { DEFAULT_APP_SETTINGS, parseSettings, type AppSettings } from "./settings.ts";
 
 const KEY_ITEMS = "cover-dashboard:items";
@@ -16,6 +16,7 @@ const KEY_META = "cover-dashboard:meta";
 const KEY_SETTINGS = "planning:settings";
 const DEMO_FILE = "/demo/sales-stock.xlsx";
 
+/** Today's date in the user's own time zone, as YYYY-MM-DD. */
 export const todayIso = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -236,16 +237,34 @@ const orderStore = createStore<Order[]>(NO_ORDERS, () => {
 export function confirmOrder(order: Order) {
   // Load saved orders first, or a new order would replace them (no page shows orders yet).
   orderStore.load();
-  const next = [...orderStore.get(), order];
-  orderStore.set(next);
-  try {
-    localStorage.setItem(KEY_ORDERS, JSON.stringify(next));
-  } catch {
-    // Storage full or blocked: the order is kept until the page is closed.
-  }
+  saveOrders([...orderStore.get(), order]);
   setDraft(order.vendor, {});
 }
 
 export function useOrders(): Order[] {
   return useSyncExternalStore(orderStore.subscribe, orderStore.get, () => NO_ORDERS);
+}
+
+function saveOrders(next: Order[]) {
+  orderStore.set(next);
+  try {
+    localStorage.setItem(KEY_ORDERS, JSON.stringify(next));
+  } catch {
+    // Storage full or blocked: the change is kept until the page is closed.
+  }
+}
+
+/** Marks an order received (its quantity stops counting as on order), or open again to undo. */
+export function setOrderStatus(id: string, status: Order["status"]) {
+  orderStore.load();
+  saveOrders(withStatus(orderStore.get(), id, status, todayIso()));
+}
+
+// ---------- today's date, read in the browser only ----------
+
+const noSubscribe = () => () => {};
+
+/** Today's date (YYYY-MM-DD) in the browser; null while the page is pre-rendered on the server. */
+export function useToday(): string | null {
+  return useSyncExternalStore(noSubscribe, todayIso, () => null);
 }

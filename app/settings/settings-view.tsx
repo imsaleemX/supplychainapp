@@ -1,17 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { plan } from "@/lib/cover";
-import {
-  COUNTRIES,
-  DEFAULT_LEAD_TIMES,
-  FALLBACK_COUNTRY,
-  leadTimeFor,
-  planSettingsFor,
-  resolveDataDate,
-  type Country,
-} from "@/lib/settings";
-import { resetSettings, updateSettings, useData, useSettings } from "@/lib/store";
+import { onOrderByKey } from "@/lib/orders";
+import { COUNTRIES, DEFAULT_LEAD_TIMES, FALLBACK_COUNTRY, resolveDataDate, type Country } from "@/lib/settings";
+import { resetSettings, updateSettings, useData, useOrders, useSettings } from "@/lib/store";
+import { summariseVendors } from "@/lib/vendors";
 
 const compact = (n: number) =>
   n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -26,25 +19,23 @@ export default function SettingsView() {
   const uploadDate = data.status === "ready" ? data.meta.uploadDate : null;
   const dataDate = resolveDataDate(settings, uploadDate);
 
-  // Per-vendor numbers, recalculated whenever a setting changes.
+  // Per-vendor numbers, recalculated whenever a setting changes. Uses the same
+  // calculation as the vendor list, open orders included, so the numbers match.
+  const orders = useOrders();
   const vendors = useMemo(() => {
     if (data.status !== "ready" || !dataDate) return [];
-    const byVendor = new Map<string, { items: number; orderNow: number; orderValue: number; atRisk: number }>();
-    for (const item of data.items) {
-      const p = plan(item, planSettingsFor(item.vendor, settings, dataDate));
-      const v = byVendor.get(item.vendor) ?? { items: 0, orderNow: 0, orderValue: 0, atRisk: 0 };
-      v.items++;
-      if (p.action === "Order now") {
-        v.orderNow++;
-        v.orderValue += p.suggestedValue;
-      }
-      v.atRisk += p.salesAtRisk;
-      byVendor.set(item.vendor, v);
-    }
-    return [...byVendor.entries()]
-      .map(([name, v]) => ({ name, ...v, ...leadTimeFor(name, settings) }))
+    return summariseVendors(data.items, settings, dataDate, onOrderByKey(orders))
+      .vendors.map((v) => ({
+        name: v.name,
+        items: v.items.length,
+        orderNow: v.urgent,
+        orderValue: v.orderValue,
+        atRisk: v.salesAtRisk,
+        country: v.country,
+        weeks: v.leadTimeWeeks,
+      }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [data, settings, dataDate]);
+  }, [data, settings, dataDate, orders]);
 
   const totals = vendors.reduce(
     (t, v) => ({

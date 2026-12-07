@@ -21,7 +21,43 @@ export type Order = {
   lines: OrderLine[];
   /** "open" until marked received (issue #8). */
   status: "open" | "received";
+  /** Date it was marked received, YYYY-MM-DD. */
+  receivedDate?: string;
 };
+
+/** Row key → quantity on open orders and the earliest expected arrival. */
+export type OnOrder = Map<string, { qty: number; eta: string }>;
+
+/**
+ * Adds up the open (not yet received) orders per item row. These quantities
+ * count as stock already coming in cover, last order date and suggested qty.
+ */
+export function onOrderByKey(orders: Order[]): OnOrder {
+  const out: OnOrder = new Map();
+  for (const o of orders) {
+    if (o.status !== "open") continue;
+    for (const l of o.lines) {
+      const cur = out.get(l.key);
+      out.set(l.key, cur ? { qty: cur.qty + l.qty, eta: o.eta < cur.eta ? o.eta : cur.eta } : { qty: l.qty, eta: o.eta });
+    }
+  }
+  return out;
+}
+
+/** Days an open order is past its ETA (0 when not late or already received). */
+export function daysOverdue(o: Order, today: string): number {
+  if (o.status !== "open" || o.eta >= today) return 0;
+  const [y1, m1, d1] = o.eta.split("-").map(Number);
+  const [y2, m2, d2] = today.split("-").map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86_400_000);
+}
+
+/** Marks an order received (or open again, to undo). */
+export function withStatus(orders: Order[], id: string, status: Order["status"], today: string): Order[] {
+  return orders.map((o) =>
+    o.id !== id ? o : status === "received" ? { ...o, status, receivedDate: today } : { ...o, status, receivedDate: undefined },
+  );
+}
 
 /** Lines a new draft starts with: ORDER NOW, and orders due within 4 weeks, that have something to order. */
 export function prefillLines(ranked: RankedItem[]): Record<string, DraftLine> {
@@ -125,6 +161,7 @@ export function parseOrders(raw: unknown): Order[] {
       eta: r.eta,
       lines,
       status: r.status === "received" ? "received" : "open",
+      ...(r.status === "received" && isIso(r.receivedDate) ? { receivedDate: r.receivedDate } : {}),
     });
   }
   return out;

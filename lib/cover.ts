@@ -202,7 +202,33 @@ export function yearlyGrowth(yearly: number[]): number {
   return Math.min(MAX_GROWTH, Math.max(MIN_GROWTH, growth));
 }
 
-export function plan(item: Item, s: PlanSettings, onOrderQty = 0): Plan {
+/**
+ * Weeks out of stock before a new order placed today could arrive (lead time).
+ * Stock on hand lasts `stockWeeks`. An open order (if any) adds `onOrderWeeks`
+ * of cover, but only from its arrival `etaWeeks` from now: sales lost before
+ * it arrives can't be saved by ordering again.
+ */
+export function weeksOutOfStockBefore(
+  leadTimeWeeks: number,
+  stockWeeks: number,
+  onOrderWeeks = 0,
+  etaWeeks: number | null = null,
+): number {
+  if (onOrderWeeks <= 0 || etaWeeks === null) {
+    return Math.max(0, leadTimeWeeks - stockWeeks - onOrderWeeks);
+  }
+  const arrives = Math.max(0, etaWeeks);
+  if (arrives <= stockWeeks) {
+    // Arrives before the shelf is empty: no gap until both run out.
+    return Math.max(0, leadTimeWeeks - stockWeeks - onOrderWeeks);
+  }
+  // Gap while waiting for it, then a second gap if it runs out before the lead time.
+  const gapBefore = Math.max(0, Math.min(arrives, leadTimeWeeks) - stockWeeks);
+  const gapAfter = Math.max(0, leadTimeWeeks - (arrives + onOrderWeeks));
+  return gapBefore + gapAfter;
+}
+
+export function plan(item: Item, s: PlanSettings, onOrderQty = 0, onOrderEta: Date | null = null): Plan {
   const annualised26 = annualise(item.qty26, s.dataDate);
   const growth = yearlyGrowth([item.qty23, item.qty24, item.qty25, annualised26]);
   // Next year = this year's full-year pace × (1 + growth).
@@ -239,7 +265,9 @@ export function plan(item: Item, s: PlanSettings, onOrderQty = 0): Plan {
   const weeksUntilOrder = weeksLeft - s.leadTimeWeeks - s.safetyWeeks;
   const lastOrderDate = new Date(s.dataDate.getTime() + weeksUntilOrder * WEEK_MS);
   // Even if we order today, goods arrive after the lead time: any gap is lost sales.
-  const weeksOutOfStock = Math.max(0, s.leadTimeWeeks - weeksLeft);
+  // An open order only helps from its ETA (issue #8).
+  const etaWeeks = onOrderEta ? (onOrderEta.getTime() - s.dataDate.getTime()) / WEEK_MS : null;
+  const weeksOutOfStock = weeksOutOfStockBefore(s.leadTimeWeeks, stockQty / weeklyDemand, onOrder / weeklyDemand, etaWeeks);
   const salesAtRisk = weeksOutOfStock * weeklyDemand * avgPrice;
 
   return {

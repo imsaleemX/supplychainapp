@@ -115,6 +115,7 @@ All of these are editable in **Settings**.
 
 **Sales at risk**
 - **Weeks out of stock** = max(0, lead time − weeks of stock left), counting an order placed today.
+  - An open order only helps from its ETA. Weeks without stock before it arrives still count, because ordering again can't save them.
 - **Sales at risk** = weeks out of stock × weekly demand × average selling price (Sales'26 ÷ Qty'26).
 
 **Fast sellers (★)**
@@ -125,7 +126,7 @@ All of these are editable in **Settings**.
 
 **Open orders: entered in the app** (owner's choice)
 - A generated order is saved as **On order**, with ETA = order date + lead time.
-- It counts as stock in every calculation until the user marks it **Received**.
+- It counts as stock in cover, last order date and suggested qty until the user marks it **Received**. For sales at risk it counts only from its ETA.
 - It is stored in the browser for now.
 
 ## 7. Data
