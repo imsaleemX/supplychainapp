@@ -13,7 +13,10 @@ import {
 } from "@/lib/vendors";
 import { prefillLines } from "@/lib/orders";
 import { setDraft, todayIso, useDrafts } from "@/lib/store";
+import { sellThrough } from "@/lib/cover";
+import { nextSort, sortByNumber } from "@/lib/sort";
 import ItemPanel, { ActionBadge, OnOrderBadge } from "./item-panel";
+import { ITEM_SORT_VALUE, percent, SortHeader, type ItemSort, type ItemSortKey } from "./sort-header";
 import OrderDraft from "./order-draft";
 
 const PAGE_SIZE = 50;
@@ -71,10 +74,18 @@ export default function VendorPage({
     action: ranked.filter((r) => needsAction(r.group)).length,
     fast: ranked.filter((r) => r.fastSeller).length,
   };
+  // Column sort chosen by clicking a header (null = most urgent first).
+  const [sort, setSort] = useState<ItemSort>(null);
+  const onSort = (key: ItemSortKey) => {
+    setSort((s) => nextSort(s, key));
+    setLimit(PAGE_SIZE);
+  };
+
   const factFilter = filter in LIST_VIEWS ? (filter as ListView) : null;
-  const rows = factFilter
+  const filtered = factFilter
     ? listFor(factFilter, ranked)
     : ranked.filter((r) => (filter === "action" ? needsAction(r.group) : filter === "fast" ? r.fastSeller : true));
+  const rows = sort ? sortByNumber(filtered, ITEM_SORT_VALUE[sort.key], sort.dir) : filtered;
 
   return (
     <section id="vendor-panel" className="min-w-0 rounded-lg border border-zinc-200 bg-white">
@@ -135,7 +146,15 @@ export default function VendorPage({
           </button>
         )}
         <span className="ml-auto text-xs text-zinc-500">
-          {factFilter ? LIST_VIEWS[factFilter].explain : "most urgent first"}
+          {sort ? (
+            <button onClick={() => setSort(null)} className="text-violet-700 hover:underline">
+              Sorted by column · back to most urgent first
+            </button>
+          ) : factFilter ? (
+            LIST_VIEWS[factFilter].explain
+          ) : (
+            "most urgent first · click a column to sort"
+          )}
         </span>
       </div>
 
@@ -146,8 +165,10 @@ export default function VendorPage({
             <tr>
               <th className="w-6 px-3 py-2" aria-label="Fast seller" />
               <th className="px-3 py-2 font-medium">Item</th>
-              <th className="px-3 py-2 font-medium">Units / week</th>
-              <th className="px-3 py-2 text-right font-medium">Cover (wks)</th>
+              <SortHeader label="Units / week" sortKey="weekly" sort={sort} onSort={onSort} align="left" />
+              <SortHeader label="Stock" sortKey="stock" sort={sort} onSort={onSort} />
+              <SortHeader label="Cover (wks)" sortKey="cover" sort={sort} onSort={onSort} />
+              <SortHeader label="Sell-through" sortKey="sellThrough" sort={sort} onSort={onSort} />
               <th className="px-3 py-2 font-medium">Action</th>
             </tr>
           </thead>
@@ -179,8 +200,14 @@ export default function VendorPage({
                     <span className="tabular-nums">{r.plan.weeklyDemand ? r.plan.weeklyDemand.toFixed(1) : "–"}</span>
                   </div>
                 </td>
+                <td className={`px-3 py-2 text-right tabular-nums ${r.item.stockQty <= 0 ? "font-semibold text-red-700" : ""}`}>
+                  {Math.round(r.item.stockQty).toLocaleString("en-US")}
+                </td>
                 <td className={`px-3 py-2 text-right tabular-nums ${r.plan.weeksLeft === 0 ? "font-semibold text-red-700" : ""}`}>
                   {coverText(r)}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums" title={`${Math.round(r.item.qty26)} sold in 2026 ÷ (${Math.round(r.item.qty26)} + ${Math.max(0, Math.round(r.item.stockQty))} in stock)`}>
+                  {percent(sellThrough(r.item))}
                 </td>
                 <td className="px-3 py-2">
                   <ActionBadge r={r} />

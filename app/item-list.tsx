@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RankedItem } from "@/lib/vendors";
+import { sellThrough } from "@/lib/cover";
+import { nextSort, sortByNumber } from "@/lib/sort";
 import ItemPanel, { ActionBadge, OnOrderBadge } from "./item-panel";
+import { ITEM_SORT_VALUE, percent, SortHeader, type ItemSort, type ItemSortKey } from "./sort-header";
 
 const PAGE_SIZE = 100;
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
@@ -36,6 +39,12 @@ export default function ItemList({
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  // Column sort chosen by clicking a header (null = the list's own order).
+  const [sort, setSort] = useState<ItemSort>(null);
+  const onSort = (key: ItemSortKey) => {
+    setSort((s) => nextSort(s, key));
+    setLimit(PAGE_SIZE);
+  };
   const closeItem = useCallback(() => setOpenKey(null), []);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -55,17 +64,16 @@ export default function ItemList({
   }, []);
 
   const q = search.trim().toLowerCase();
-  const shown = useMemo(
-    () =>
-      rows.filter(
-        (r) =>
-          !q ||
-          r.item.name.toLowerCase().includes(q) ||
-          r.item.code.toLowerCase().includes(q) ||
-          r.item.vendor.toLowerCase().includes(q),
-      ),
-    [rows, q],
-  );
+  const shown = useMemo(() => {
+    const found = rows.filter(
+      (r) =>
+        !q ||
+        r.item.name.toLowerCase().includes(q) ||
+        r.item.code.toLowerCase().includes(q) ||
+        r.item.vendor.toLowerCase().includes(q),
+    );
+    return sort ? sortByNumber(found, ITEM_SORT_VALUE[sort.key], sort.dir) : found;
+  }, [rows, q, sort]);
   const total = shown.reduce((t, r) => t + (metric === "risk" ? r.plan.salesAtRisk : r.plan.suggestedValue), 0);
   const open = openKey === null ? null : (rows.find((r) => r.key === openKey) ?? null);
 
@@ -107,6 +115,11 @@ export default function ItemList({
             }}
             className="min-w-64 flex-1 rounded-md border border-zinc-300 px-3 py-1.5 text-sm"
           />
+          {sort && (
+            <button onClick={() => setSort(null)} className="text-sm text-violet-700 hover:underline">
+              Back to the list&apos;s order
+            </button>
+          )}
           <span className="text-sm text-zinc-600">
             {num(shown.length)} items · {metric === "risk" ? "sales at risk" : "order value at cost"}{" "}
             <span className="font-semibold text-zinc-900">{compact(total)}</span>
@@ -120,10 +133,16 @@ export default function ItemList({
                 <th className="w-6 px-3 py-2" aria-label="Fast seller" />
                 <th className="px-3 py-2 font-medium">Item</th>
                 <th className="px-3 py-2 font-medium">Vendor</th>
-                <th className="px-3 py-2 text-right font-medium">Units / week</th>
-                <th className="px-3 py-2 text-right font-medium">Stock</th>
-                <th className="px-3 py-2 text-right font-medium">Cover (wks)</th>
-                <th className="px-3 py-2 text-right font-medium">{metric === "risk" ? "Sales at risk" : "Order value"}</th>
+                <SortHeader label="Units / week" sortKey="weekly" sort={sort} onSort={onSort} />
+                <SortHeader label="Stock" sortKey="stock" sort={sort} onSort={onSort} />
+                <SortHeader label="Cover (wks)" sortKey="cover" sort={sort} onSort={onSort} />
+                <SortHeader label="Sell-through" sortKey="sellThrough" sort={sort} onSort={onSort} />
+                <SortHeader
+                  label={metric === "risk" ? "Sales at risk" : "Order value"}
+                  sortKey={metric === "risk" ? "risk" : "value"}
+                  sort={sort}
+                  onSort={onSort}
+                />
                 <th className="px-3 py-2 font-medium">Action</th>
               </tr>
             </thead>
@@ -161,6 +180,7 @@ export default function ItemList({
                   <td className="px-3 py-2 text-right tabular-nums">
                     {r.plan.weeksLeft === null ? "–" : r.plan.weeksLeft > 999 ? "999+" : r.plan.weeksLeft.toFixed(1)}
                   </td>
+                  <td className="px-3 py-2 text-right tabular-nums">{percent(sellThrough(r.item))}</td>
                   <td className="px-3 py-2 text-right font-semibold tabular-nums">
                     {compact(metric === "risk" ? r.plan.salesAtRisk : r.plan.suggestedValue)}
                   </td>

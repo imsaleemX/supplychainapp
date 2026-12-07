@@ -301,6 +301,17 @@ export function plan(
 }
 
 /**
+ * Sell-through for 2026 (owner's formula): units sold in 2026 ÷ (units sold in
+ * 2026 + units in stock). 0.8 = 80% of the units available this year were
+ * sold. Negative stock counts as 0. Null when there was nothing to sell.
+ */
+export function sellThrough(item: Item): number | null {
+  const sold = Math.max(item.qty26, 0);
+  const available = sold + Math.max(item.stockQty, 0);
+  return available > 0 ? sold / available : null;
+}
+
+/**
  * An item with nothing to manage: no stock (zero or negative) and no sales in
  * 2026, neither this year nor in the last 90 days. Hidden from the dashboard
  * (owner's request). It still counts for matching open orders to items.
