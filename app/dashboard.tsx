@@ -1,0 +1,447 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { readSheet } from "read-excel-file/browser";
+import {
+  analyse,
+  DEFAULT_SETTINGS,
+  rowsToItems,
+  STATUS_HELP,
+  STATUS_ORDER,
+  type Analysed,
+  type Item,
+  type Settings,
+  type Status,
+} from "@/lib/cover";
+
+const STORE_ITEMS = "cover-dashboard:items";
+const STORE_META = "cover-dashboard:meta";
+const STORE_SETTINGS = "cover-dashboard:settings";
+const DEMO_FILE = "/demo/sales-stock.xlsx";
+const PAGE_SIZE = 100;
+
+const STATUS_STYLE: Record<Status, string> = {
+  "Out of stock": "bg-red-600 text-white",
+  "Replenish fast": "bg-red-100 text-red-800",
+  "Order now": "bg-amber-100 text-amber-800",
+  Healthy: "bg-emerald-100 text-emerald-800",
+  Overstock: "bg-sky-100 text-sky-800",
+  Liquidate: "bg-violet-100 text-violet-800",
+  "No activity": "bg-zinc-100 text-zinc-600",
+};
+
+const money = (n: number) =>
+  n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+const compact = (n: number) =>
+  n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const weeks = (n: number | null) =>
+  n === null ? "–" : n > 999 ? "999+" : n.toFixed(1);
+
+type SortKey =
+  | "name"
+  | "vendor"
+  | "stockQty"
+  | "stockValue"
+  | "monthlySales"
+  | "spotCover"
+  | "forwardCover"
+  | "status";
+
+async function readExcel(file: Blob): Promise<Item[]> {
+  const rows = await readSheet(file);
+  return rowsToItems(rows as unknown[][]);
+}
+
+export default function Dashboard() {
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [source, setSource] = useState("");
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const [search, setSearch] = useState("");
+  const [vendor, setVendor] = useState("All");
+  const [statuses, setStatuses] = useState<Status[]>([
+    "Out of stock",
+    "Replenish fast",
+    "Order now",
+  ]);
+  const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({
+    key: "forwardCover",
+    asc: true,
+  });
+  const [limit, setLimit] = useState(PAGE_SIZE);
+
+  // Load saved data, or the local demo file if there is one.
+  useEffect(() => {
+    (async () => {
+      try {
+        const saved = localStorage.getItem(STORE_SETTINGS);
+        if (saved) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(saved) });
+        const savedItems = localStorage.getItem(STORE_ITEMS);
+        if (savedItems) {
+          setItems(JSON.parse(savedItems));
+          setSource(localStorage.getItem(STORE_META) ?? "Saved upload");
+          return;
+        }
+        const res = await fetch(DEMO_FILE);
+        if (res.ok) {
+          setItems(await readExcel(await res.blob()));
+          setSource("Demo file (sales-stock.xlsx)");
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(STORE_SETTINGS, JSON.stringify(settings));
+  }, [settings]);
+
+  async function onUpload(file: File) {
+    setError("");
+    setLoading(true);
+    try {
+      const parsed = await readExcel(file);
+      const label = `${file.name} · uploaded ${new Date().toLocaleString()}`;
+      setItems(parsed);
+      setSource(label);
+      try {
+        localStorage.setItem(STORE_ITEMS, JSON.stringify(parsed));
+        localStorage.setItem(STORE_META, label);
+      } catch {
+        setError("File loaded, but it is too large to save in this browser.");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function clearUpload() {
+    localStorage.removeItem(STORE_ITEMS);
+    localStorage.removeItem(STORE_META);
+    location.reload();
+  }
+
+  const analysed = useMemo(
+    () => (items ?? []).map((i) => analyse(i, settings)),
+    [items, settings],
+  );
+
+  const counts = useMemo(() => {
+    const c = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0])) as Record<Status, number>;
+    for (const a of analysed) c[a.status]++;
+    return c;
+  }, [analysed]);
+
+  const vendors = useMemo(
+    () => [...new Set(analysed.map((a) => a.vendor))].sort(),
+    [analysed],
+  );
+
+  const totals = useMemo(() => {
+    const stock = analysed.reduce((s, a) => s + Math.max(a.stockValue, 0), 0);
+    const weekly = analysed.reduce((s, a) => s + a.weeklySales, 0);
+    const liquidate = analysed
+      .filter((a) => a.status === "Liquidate")
+      .reduce((s, a) => s + a.stockValue, 0);
+    return { stock, weekly, liquidate, cover: weekly > 0 ? stock / weekly : null };
+  }, [analysed]);
+
+  const urgentByVendor = useMemo(() => {
+    const m = new Map<string, { urgent: number; order: number; sales: number }>();
+    for (const a of analysed) {
+      const urgent = a.status === "Out of stock" || a.status === "Replenish fast";
+      const order = a.status === "Order now";
+      if (!urgent && !order) continue;
+      const v = m.get(a.vendor) ?? { urgent: 0, order: 0, sales: 0 };
+      if (urgent) v.urgent++;
+      if (order) v.order++;
+      v.sales += a.monthlySales;
+      m.set(a.vendor, v);
+    }
+    return [...m.entries()].sort(
+      (a, b) => b[1].urgent - a[1].urgent || b[1].sales - a[1].sales,
+    );
+  }, [analysed]);
+
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = analysed.filter(
+      (a) =>
+        statuses.includes(a.status) &&
+        (vendor === "All" || a.vendor === vendor) &&
+        (!q || a.name.toLowerCase().includes(q) || a.code.includes(q)),
+    );
+    const dir = sort.asc ? 1 : -1;
+    const val = (a: Analysed): number | string => {
+      if (sort.key === "status") return STATUS_ORDER.indexOf(a.status);
+      const v = a[sort.key];
+      return v === null ? Infinity : v;
+    };
+    return list.sort((a, b) => {
+      const x = val(a);
+      const y = val(b);
+      if (x === y) return b.monthlySales - a.monthlySales;
+      return (x < y ? -1 : 1) * dir;
+    });
+  }, [analysed, statuses, vendor, search, sort]);
+
+  function toggleStatus(s: Status, only = false) {
+    setLimit(PAGE_SIZE);
+    setStatuses((cur) =>
+      only ? [s] : cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s],
+    );
+  }
+
+  function header(key: SortKey, label: string, right = false) {
+    const active = sort.key === key;
+    return (
+      <th
+        className={`cursor-pointer select-none whitespace-nowrap px-3 py-2 font-medium ${right ? "text-right" : "text-left"}`}
+        onClick={() => setSort({ key, asc: active ? !sort.asc : key === "name" || key === "vendor" || key === "forwardCover" || key === "spotCover" })}
+      >
+        {label}
+        {active ? (sort.asc ? " ▲" : " ▼") : ""}
+      </th>
+    );
+  }
+
+  function exportCsv() {
+    const head = ["Item Code", "Item", "Vendor", "Stock Qty", "Stock Value", "Monthly Sales Cost", "Spot Cover (wks)", "Forward Cover (wks)", "Status"];
+    const esc = (v: unknown) => `"${String(v).replace(/"/g, '""')}"`;
+    const lines = rows.map((a) =>
+      [a.code, a.name, a.vendor, a.stockQty, a.stockValue.toFixed(2), a.monthlySales.toFixed(2), weeks(a.spotCover), weeks(a.forwardCover), a.status]
+        .map(esc)
+        .join(","),
+    );
+    const blob = new Blob([[head.map(esc).join(","), ...lines].join("\n")], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "replenishment.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const setNum = (key: keyof Settings) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setSettings((s) => ({ ...s, [key]: Math.max(0, Number(e.target.value) || 0) }));
+
+  return (
+    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-widest text-violet-700">
+            Commercial intelligence
+          </p>
+          <h1 className="mt-1 text-2xl font-bold text-zinc-900">Stock cover & replenishment</h1>
+          <p className="mt-1 text-sm text-zinc-500">
+            {loading ? "Loading…" : source ? `Data: ${source}` : "No data loaded yet"}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="cursor-pointer rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white hover:bg-violet-800">
+            Upload Excel
+            <input
+              type="file"
+              accept=".xlsx"
+              className="hidden"
+              onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])}
+            />
+          </label>
+          {source && !source.startsWith("Demo") && (
+            <button onClick={clearUpload} className="rounded-md border border-zinc-300 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-100">
+              Clear upload
+            </button>
+          )}
+        </div>
+      </header>
+
+      {error && (
+        <p className="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>
+      )}
+
+      {!loading && !items && (
+        <div className="mt-10 rounded-lg border border-dashed border-zinc-300 bg-white p-10 text-center text-zinc-600">
+          <p className="font-medium text-zinc-900">Upload your sales & stock Excel to start.</p>
+          <p className="mt-2 text-sm">
+            Needed columns: Item, Stock Value, Average Sales Cost 90 Days. Optional: Item Code, Vendor,
+            STK Qty, Sales Cost MTD.
+          </p>
+        </div>
+      )}
+
+      {items && (
+        <>
+          {/* Settings */}
+          <section className="mt-6 grid gap-3 rounded-lg border border-zinc-200 bg-white p-4 text-sm sm:grid-cols-4">
+            <Setting label="Minimum cover (weeks)" hint="Below this: replenish fast" value={settings.minCoverWeeks} onChange={setNum("minCoverWeeks")} />
+            <Setting label="Lead time (weeks)" hint="PI 1–2 + production 8–10 + transit 4–6 + port 1" value={settings.leadTimeWeeks} onChange={setNum("leadTimeWeeks")} />
+            <Setting label="Overstock above (weeks)" hint="More cover than this is overstock" value={settings.overstockWeeks} onChange={setNum("overstockWeeks")} />
+            <Setting label="Days in 'Sales Cost MTD'" hint="Used for spot cover" value={settings.mtdDays} onChange={setNum("mtdDays")} />
+          </section>
+
+          {/* KPI tiles */}
+          <section className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Tile label="Stock value at cost" value={compact(totals.stock)} sub={`${analysed.length.toLocaleString()} items · ${vendors.length} vendors`} />
+            <Tile label="Overall forward cover" value={`${weeks(totals.cover)} wks`} sub={`Monthly sales cost ${compact(totals.weekly * (90 / 7) / 3)}`} />
+            <Tile label="Replenish fast" value={String(counts["Out of stock"] + counts["Replenish fast"])} sub={`${counts["Out of stock"]} out of stock · ${counts["Replenish fast"]} under ${settings.minCoverWeeks} wks`} tone="red" onClick={() => setStatuses(["Out of stock", "Replenish fast"])} />
+            <Tile label="To liquidate" value={String(counts.Liquidate)} sub={`${compact(totals.liquidate)} at cost, no sales in 90 days`} tone="violet" onClick={() => setStatuses(["Liquidate"])} />
+          </section>
+
+          {/* Status chips */}
+          <section className="mt-6 flex flex-wrap gap-2">
+            {STATUS_ORDER.map((s) => (
+              <button
+                key={s}
+                title={`${STATUS_HELP[s]} — double-click to show only this`}
+                onClick={() => toggleStatus(s)}
+                onDoubleClick={() => toggleStatus(s, true)}
+                className={`rounded-full border px-3 py-1 text-sm transition ${
+                  statuses.includes(s) ? `${STATUS_STYLE[s]} border-transparent` : "border-zinc-300 bg-white text-zinc-500"
+                }`}
+              >
+                {s} <span className="font-semibold">{counts[s]}</span>
+              </button>
+            ))}
+          </section>
+
+          <div className="mt-4 grid gap-6 lg:grid-cols-[1fr_300px]">
+            {/* Item table */}
+            <section className="min-w-0 rounded-lg border border-zinc-200 bg-white">
+              <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 p-3">
+                <input
+                  placeholder="Search item or code"
+                  value={search}
+                  onChange={(e) => { setSearch(e.target.value); setLimit(PAGE_SIZE); }}
+                  className="min-w-48 flex-1 rounded-md border border-zinc-300 px-3 py-1.5 text-sm"
+                />
+                <select
+                  value={vendor}
+                  onChange={(e) => { setVendor(e.target.value); setLimit(PAGE_SIZE); }}
+                  className="max-w-64 rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
+                >
+                  <option>All</option>
+                  {vendors.map((v) => <option key={v}>{v}</option>)}
+                </select>
+                <span className="text-sm text-zinc-500">{rows.length.toLocaleString()} items</span>
+                <button onClick={exportCsv} className="ml-auto rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100">
+                  Export CSV
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-zinc-50 text-zinc-600">
+                    <tr>
+                      {header("name", "Item")}
+                      {header("vendor", "Vendor")}
+                      {header("stockQty", "Stock qty", true)}
+                      {header("stockValue", "Stock value", true)}
+                      {header("monthlySales", "Sales cost / month", true)}
+                      {header("spotCover", "Spot cover (wks)", true)}
+                      {header("forwardCover", "Forward cover (wks)", true)}
+                      {header("status", "Status")}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {rows.slice(0, limit).map((a, i) => (
+                      <tr key={`${a.code}-${i}`} className="hover:bg-zinc-50">
+                        <td className="max-w-80 px-3 py-2">
+                          <div className="truncate text-zinc-900" title={a.name}>{a.name}</div>
+                          <div className="font-mono text-xs text-zinc-400">{a.code}</div>
+                        </td>
+                        <td className="max-w-48 truncate px-3 py-2 text-zinc-600" title={a.vendor}>{a.vendor}</td>
+                        <td className={`px-3 py-2 text-right tabular-nums ${a.stockQty < 0 ? "text-red-600" : ""}`}>{money(a.stockQty)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{money(a.stockValue)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{money(a.monthlySales)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{weeks(a.spotCover)}</td>
+                        <td className="px-3 py-2 text-right font-semibold tabular-nums">{weeks(a.forwardCover)}</td>
+                        <td className="px-3 py-2">
+                          <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[a.status]}`}>{a.status}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {rows.length > limit && (
+                <button onClick={() => setLimit((l) => l + PAGE_SIZE)} className="w-full border-t border-zinc-200 py-2 text-sm text-violet-700 hover:bg-zinc-50">
+                  Show more ({rows.length - limit} left)
+                </button>
+              )}
+              {rows.length === 0 && <p className="p-6 text-center text-sm text-zinc-500">No items match these filters.</p>}
+            </section>
+
+            {/* Vendor summary */}
+            <aside className="h-fit rounded-lg border border-zinc-200 bg-white">
+              <h2 className="border-b border-zinc-200 px-4 py-3 text-sm font-semibold text-zinc-900">Orders to place, by vendor</h2>
+              {urgentByVendor.length === 0 && <p className="p-4 text-sm text-zinc-500">Nothing to order.</p>}
+              <ul className="divide-y divide-zinc-100">
+                {urgentByVendor.map(([v, c]) => (
+                  <li key={v}>
+                    <button
+                      onClick={() => { setVendor(v); setStatuses(["Out of stock", "Replenish fast", "Order now"]); setLimit(PAGE_SIZE); }}
+                      className={`w-full px-4 py-2 text-left text-sm hover:bg-zinc-50 ${vendor === v ? "bg-violet-50" : ""}`}
+                    >
+                      <div className="truncate font-medium text-zinc-800" title={v}>{v}</div>
+                      <div className="mt-0.5 flex gap-2 text-xs">
+                        {c.urgent > 0 && <span className="text-red-700">{c.urgent} urgent</span>}
+                        {c.order > 0 && <span className="text-amber-700">{c.order} order now</span>}
+                        <span className="ml-auto text-zinc-400">{compact(c.sales)}/mo</span>
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </aside>
+          </div>
+
+          <p className="mt-6 text-xs leading-5 text-zinc-500">
+            Forward cover = stock value ÷ (90-day sales cost ÷ 12.9 weeks), so sales spikes are averaged out.
+            Spot cover = stock value ÷ this month&apos;s sales cost per week ({settings.mtdDays} days in MTD).
+            Negative stock counts as zero.
+          </p>
+        </>
+      )}
+    </main>
+  );
+}
+
+function Setting(props: {
+  label: string;
+  hint: string;
+  value: number;
+  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+}) {
+  return (
+    <label className="block">
+      <span className="font-medium text-zinc-800">{props.label}</span>
+      <input type="number" min={0} value={props.value} onChange={props.onChange} className="mt-1 w-full rounded-md border border-zinc-300 px-2 py-1.5" />
+      <span className="mt-1 block text-xs text-zinc-500">{props.hint}</span>
+    </label>
+  );
+}
+
+function Tile(props: {
+  label: string;
+  value: string;
+  sub: string;
+  tone?: "red" | "violet";
+  onClick?: () => void;
+}) {
+  const tone =
+    props.tone === "red" ? "text-red-700" : props.tone === "violet" ? "text-violet-700" : "text-zinc-900";
+  const Comp = props.onClick ? "button" : "div";
+  return (
+    <Comp onClick={props.onClick} className="rounded-lg border border-zinc-200 bg-white p-4 text-left enabled:hover:border-zinc-400">
+      <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">{props.label}</div>
+      <div className={`mt-1 text-2xl font-bold tabular-nums ${tone}`}>{props.value}</div>
+      <div className="mt-1 text-xs text-zinc-500">{props.sub}</div>
+    </Comp>
+  );
+}
