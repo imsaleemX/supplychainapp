@@ -1,0 +1,156 @@
+"use client";
+
+// Browser storage shared by every page: the uploaded Excel data and the
+// planning settings. Saved in localStorage, so it stays after a reload.
+
+import { useSyncExternalStore } from "react";
+import { readSheet } from "read-excel-file/browser";
+import { rowsToItems, type Item } from "./cover.ts";
+import { DEFAULT_APP_SETTINGS, parseSettings, type AppSettings } from "./settings.ts";
+
+const KEY_ITEMS = "cover-dashboard:items";
+const KEY_META = "cover-dashboard:meta";
+const KEY_SETTINGS = "planning:settings";
+const DEMO_FILE = "/demo/sales-stock.xlsx";
+
+// ---------- small store helper ----------
+
+function createStore<T>(initial: T, init?: () => void) {
+  let value = initial;
+  let started = false;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set(next: T) {
+      value = next;
+      listeners.forEach((l) => l());
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      if (!started && init) {
+        started = true;
+        init();
+      }
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+const todayIso = () => new Date().toISOString().slice(0, 10);
+
+// ---------- uploaded data ----------
+
+export type DataMeta = {
+  /** Where the data came from, shown in the header. */
+  label: string;
+  /** Upload date as YYYY-MM-DD (default "data as of" date). */
+  uploadDate: string | null;
+};
+
+export type DataState =
+  | { status: "loading" }
+  | { status: "empty"; error?: string }
+  | { status: "ready"; items: Item[]; meta: DataMeta; error?: string };
+
+const LOADING: DataState = { status: "loading" };
+
+const dataStore = createStore<DataState>(LOADING, () => void loadSaved());
+
+async function readExcel(file: Blob): Promise<Item[]> {
+  return rowsToItems((await readSheet(file)) as unknown[][]);
+}
+
+function readMeta(): DataMeta {
+  const raw = localStorage.getItem(KEY_META);
+  try {
+    const m = JSON.parse(raw ?? "");
+    if (m && typeof m.label === "string") return { label: m.label, uploadDate: m.uploadDate ?? null };
+  } catch {
+    // Older versions saved the label as plain text.
+  }
+  return { label: raw ?? "Saved upload", uploadDate: null };
+}
+
+async function loadSaved() {
+  try {
+    const saved = localStorage.getItem(KEY_ITEMS);
+    if (saved) {
+      dataStore.set({ status: "ready", items: JSON.parse(saved), meta: readMeta() });
+      return;
+    }
+    // No upload yet: use the local demo file if there is one (never committed).
+    const res = await fetch(DEMO_FILE);
+    if (res.ok) {
+      const items = await readExcel(await res.blob());
+      dataStore.set({
+        status: "ready",
+        items,
+        meta: { label: "Demo file (sales-stock.xlsx)", uploadDate: todayIso() },
+      });
+      return;
+    }
+    dataStore.set({ status: "empty" });
+  } catch (e) {
+    dataStore.set({ status: "empty", error: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+export async function uploadExcel(file: File) {
+  const previous = dataStore.get();
+  dataStore.set(LOADING);
+  try {
+    const items = await readExcel(file);
+    const meta: DataMeta = {
+      label: `${file.name} · uploaded ${new Date().toLocaleString()}`,
+      uploadDate: todayIso(),
+    };
+    let error: string | undefined;
+    try {
+      localStorage.setItem(KEY_ITEMS, JSON.stringify(items));
+      localStorage.setItem(KEY_META, JSON.stringify(meta));
+    } catch {
+      error = "File loaded, but it is too large to save in this browser.";
+    }
+    dataStore.set({ status: "ready", items, meta, error });
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    dataStore.set(previous.status === "ready" ? { ...previous, error } : { status: "empty", error });
+  }
+}
+
+export function clearUpload() {
+  localStorage.removeItem(KEY_ITEMS);
+  localStorage.removeItem(KEY_META);
+  dataStore.set(LOADING);
+  void loadSaved();
+}
+
+export function useData(): DataState {
+  return useSyncExternalStore(dataStore.subscribe, dataStore.get, () => LOADING);
+}
+
+// ---------- planning settings ----------
+
+const settingsStore = createStore<AppSettings>(DEFAULT_APP_SETTINGS, () => {
+  try {
+    const saved = localStorage.getItem(KEY_SETTINGS);
+    if (saved) settingsStore.set(parseSettings(JSON.parse(saved)));
+  } catch {
+    // Broken saved settings: keep the defaults.
+  }
+});
+
+export function updateSettings(change: (s: AppSettings) => AppSettings) {
+  const next = change(settingsStore.get());
+  settingsStore.set(next);
+  localStorage.setItem(KEY_SETTINGS, JSON.stringify(next));
+}
+
+export function resetSettings() {
+  localStorage.removeItem(KEY_SETTINGS);
+  settingsStore.set(DEFAULT_APP_SETTINGS);
+}
+
+export function useSettings(): AppSettings {
+  return useSyncExternalStore(settingsStore.subscribe, settingsStore.get, () => DEFAULT_APP_SETTINGS);
+}
