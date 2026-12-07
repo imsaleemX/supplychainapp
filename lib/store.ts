@@ -15,11 +15,12 @@ const KEY_ITEMS = "cover-dashboard:items";
 const KEY_META = "cover-dashboard:meta";
 const KEY_SETTINGS = "planning:settings";
 const DEMO_FILE = "/demo/sales-stock.xlsx";
+const DEMO_LABEL = "Demo file (sales-stock.xlsx)";
 /** Made-up sample data, committed, so the live site shows something before an upload. */
 const SAMPLE_FILE = "/sample/sample-sales-stock.xlsx";
 export const SAMPLE_LABEL = "Sample data (made up)";
 /** True for the built-in demo or sample data (not something the user uploaded). */
-export const isBuiltInData = (label: string) => label.startsWith("Demo") || label === SAMPLE_LABEL;
+export const isBuiltInData = (label: string) => label === DEMO_LABEL || label === SAMPLE_LABEL;
 
 /** Today's date in the user's own time zone, as YYYY-MM-DD. */
 export const todayIso = () => {
@@ -78,15 +79,16 @@ async function loadSaved() {
       return;
     }
     // No upload yet: use the local demo file if there is one (never committed).
-    const res = await fetch(DEMO_FILE);
-    if (res.ok) {
-      const items = await readExcel(await res.blob());
-      dataStore.set({
-        status: "ready",
-        items,
-        meta: { label: "Demo file (sales-stock.xlsx)", uploadDate: todayIso() },
-      });
-      return;
+    // If it is missing or can't be read, carry on with the sample instead.
+    try {
+      const res = await fetch(DEMO_FILE);
+      if (res.ok) {
+        const items = await readExcel(await res.blob());
+        dataStore.set({ status: "ready", items, meta: { label: DEMO_LABEL, uploadDate: todayIso() } });
+        return;
+      }
+    } catch {
+      // Fall through to the sample.
     }
     // Otherwise (e.g. on the live site): the made-up sample data.
     const sample = await fetch(SAMPLE_FILE);
