@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dayOfYear, type Item } from "./cover.ts";
 import { DEFAULT_APP_SETTINGS } from "./settings.ts";
-import { summariseVendors } from "./vendors.ts";
+import { GROUP_ORDER, needsAction, rankItems, summariseVendors } from "./vendors.ts";
 
 const DATE = "2026-12-07";
 const DAYS = dayOfYear(new Date(Date.UTC(2026, 11, 7)));
@@ -75,4 +75,56 @@ test("a vendor's country sets its lead time", () => {
   const v = summariseVendors(items, s, DATE).vendors.find((x) => x.name === "Vendor Soon")!;
   assert.equal(v.leadTimeWeeks, 2);
   assert.equal(v.health, "ok"); // 31 wks of stock is plenty with a 2-week lead time
+});
+
+// ---------- issue #4: ranking a vendor's items ----------
+
+test("items are ranked: order now (most at risk) → order by (soonest) → ok → liquidate → no demand", () => {
+  const mix: Item[] = [
+    item("V", 2, 1000, { name: "ok slow" }), // 500 wks → ok
+    item("V", 0, 80, { name: "liquidate", salesCost90: 0 }),
+    item("V", 10, 380, { name: "order by later" }), // 38 wks → order in 9 wks
+    item("V", 10, 0, { name: "order now big" }), // 19 wks lost × 10/wk
+    item("V", 0, 0, { name: "no demand", salesCost90: 0 }),
+    item("V", 10, 310, { name: "order by soon" }), // 31 wks → order in 2 wks
+    item("V", 2, 0, { name: "order now small" }), // 19 wks lost × 2/wk
+    item("V", 20, 10000, { name: "ok fast" }), // 500 wks → ok
+  ];
+  const ranked = rankItems(summariseVendors(mix, DEFAULT_APP_SETTINGS, DATE).vendors[0].items);
+  assert.deepEqual(
+    ranked.map((r) => r.item.name),
+    ["order now big", "order now small", "order by soon", "order by later", "ok fast", "ok slow", "liquidate", "no demand"],
+  );
+  assert.deepEqual(
+    ranked.map((r) => r.group),
+    ["order-now", "order-now", "order-by", "order-by", "ok", "ok", "liquidate", "no-demand"],
+  );
+});
+
+test("last order date more than 13 weeks away counts as ok", () => {
+  const ranked = rankItems(
+    summariseVendors([item("V", 10, 420), item("V", 10, 430)], DEFAULT_APP_SETTINGS, DATE).vendors[0].items,
+  );
+  // 42 wks of stock → order in 13 wks (still "order by"); 43 wks → 14 wks → ok
+  assert.deepEqual(ranked.map((r) => r.group), ["order-by", "ok"]);
+});
+
+test("fast sellers (★) are the top 20% by weekly demand among items that sold in 90 days", () => {
+  const mix = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((w) => item("V", w, 5000, { name: `w${w}` }));
+  mix.push(item("V", 50, 100, { name: "no recent sales", salesCost90: 0 }));
+  const ranked = rankItems(summariseVendors(mix, DEFAULT_APP_SETTINGS, DATE).vendors[0].items);
+  const stars = ranked.filter((r) => r.fastSeller).map((r) => r.item.name).sort();
+  assert.deepEqual(stars, ["w10", "w9"]);
+});
+
+test("a vendor with one selling item marks it as a fast seller", () => {
+  const ranked = rankItems(summariseVendors([item("V", 3, 0)], DEFAULT_APP_SETTINGS, DATE).vendors[0].items);
+  assert.equal(ranked[0].fastSeller, true);
+});
+
+test("needs action = order now, order by, liquidate", () => {
+  assert.deepEqual(
+    GROUP_ORDER.filter(needsAction),
+    ["order-now", "order-by", "liquidate"],
+  );
 });

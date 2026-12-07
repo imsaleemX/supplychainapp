@@ -1,9 +1,11 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { resolveDataDate } from "@/lib/settings";
 import { clearUpload, uploadExcel, useData, useSettings } from "@/lib/store";
 import { summariseVendors, SOON_WEEKS, type Health, type VendorSummary } from "@/lib/vendors";
+import VendorPage from "./vendor-page";
 
 const compact = (n: number) =>
   n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -24,7 +26,17 @@ export default function ManagerHome() {
   const data = useData();
   const settings = useSettings();
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  // The picked vendor lives in the address (?vendor=…), so a refresh or the
+  // Back button keeps it. Changing it does not reload the page.
+  const selected = useSearchParams().get("vendor");
+
+  function selectVendor(name: string) {
+    window.history.pushState(null, "", `?vendor=${encodeURIComponent(name)}`);
+    // On a phone the vendor page sits below the list: bring it into view.
+    if (window.innerWidth < 768) {
+      requestAnimationFrame(() => document.getElementById("vendor-panel")?.scrollIntoView({ behavior: "smooth" }));
+    }
+  }
 
   const dataDate = data.status === "ready" ? resolveDataDate(settings, data.meta.uploadDate) : null;
 
@@ -122,7 +134,7 @@ export default function ManagerHome() {
                 {vendors.map((v) => (
                   <li key={v.name}>
                     <button
-                      onClick={() => setSelected(v.name)}
+                      onClick={() => selectVendor(v.name)}
                       aria-current={current?.name === v.name}
                       className={`flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm hover:bg-zinc-50 ${
                         current?.name === v.name ? "bg-violet-50" : ""
@@ -148,38 +160,12 @@ export default function ManagerHome() {
               </p>
             </aside>
 
-            {/* Selected vendor (the item list comes in issue #4) */}
-            {current && <VendorPanel v={current} />}
+            {/* Selected vendor: its items ranked by urgency */}
+            {current && <VendorPage key={current.name} v={current} />}
           </div>
         </>
       )}
     </main>
-  );
-}
-
-function VendorPanel({ v }: { v: VendorSummary }) {
-  return (
-    <section className="h-fit rounded-lg border border-zinc-200 bg-white p-5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold text-zinc-900">{v.name}</h2>
-          <p className="mt-0.5 text-sm text-zinc-500">
-            {v.country ?? "Country not set"} · lead time {v.leadTimeWeeks} wks · {v.items.length} items
-          </p>
-        </div>
-        <span className={`mt-1 h-3 w-3 rounded-full ${DOT[v.health]}`} title={HEALTH_LABEL[v.health]} />
-      </div>
-      <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <Fact label="Order now" value={String(v.urgent)} tone={v.urgent ? "text-red-700" : undefined} />
-        <Fact label={`Order within ${SOON_WEEKS} wks`} value={String(v.soon)} tone={v.soon ? "text-amber-700" : undefined} />
-        <Fact label="Out of stock" value={String(v.outOfStock)} tone={v.outOfStock ? "text-red-700" : undefined} />
-        <Fact label="Sales at risk" value={compact(v.salesAtRisk)} />
-        <Fact label="Order value" value={compact(v.orderValue)} />
-      </dl>
-      <p className="mt-5 rounded-md bg-zinc-50 px-4 py-3 text-sm text-zinc-500">
-        This vendor&apos;s top-selling items, ranked by urgency, will appear here next (issue #4).
-      </p>
-    </section>
   );
 }
 
@@ -205,15 +191,6 @@ function Tile(props: { label: string; value: string; sub: string; tone?: string 
       <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">{props.label}</div>
       <div className={`mt-1 text-2xl font-bold tabular-nums ${props.tone ?? "text-zinc-900"}`}>{props.value}</div>
       <div className="mt-1 text-xs text-zinc-500">{props.sub}</div>
-    </div>
-  );
-}
-
-function Fact(props: { label: string; value: string; tone?: string }) {
-  return (
-    <div>
-      <dt className="text-xs text-zinc-500">{props.label}</dt>
-      <dd className={`text-lg font-semibold tabular-nums ${props.tone ?? "text-zinc-900"}`}>{props.value}</dd>
     </div>
   );
 }
