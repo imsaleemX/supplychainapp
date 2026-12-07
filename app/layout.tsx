@@ -16,6 +16,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <span className="font-semibold text-zinc-900">Supply Chain</span>
             <Link href="/" className="text-zinc-600 hover:text-violet-700">Vendors</Link>
             <Link href="/orders" className="text-zinc-600 hover:text-violet-700">Open orders</Link>
+            <Link href="/sell-through" className="text-zinc-600 hover:text-violet-700">Sell-through</Link>
             <Link href="/items" className="text-zinc-600 hover:text-violet-700">All items</Link>
             <Link href="/settings" className="text-zinc-600 hover:text-violet-700">Settings</Link>
           </div>
