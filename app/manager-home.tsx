@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { resolveDataDate } from "@/lib/settings";
 import { clearUpload, uploadExcel, useData, useSettings } from "@/lib/store";
-import { summariseVendors, SOON_WEEKS, type Health, type VendorSummary } from "@/lib/vendors";
+import { summariseVendors, type Health, type VendorSummary } from "@/lib/vendors";
 import VendorPage from "./vendor-page";
 
 const compact = (n: number) =>
@@ -16,11 +16,12 @@ const DOT: Record<Health, string> = {
   ok: "bg-zinc-300",
 };
 
-const HEALTH_LABEL: Record<Health, string> = {
-  urgent: "Has items past their last order date",
-  soon: `Has items to order within ${SOON_WEEKS} weeks`,
-  ok: "Nothing to order soon",
-};
+const healthLabel = (h: Health, soonWeeks: number) =>
+  h === "urgent"
+    ? "Has items past their last order date"
+    : h === "soon"
+      ? `Has items to order within ${soonWeeks} weeks`
+      : "Nothing to order soon";
 
 export default function ManagerHome() {
   const data = useData();
@@ -31,7 +32,10 @@ export default function ManagerHome() {
   const selected = useSearchParams().get("vendor");
 
   function selectVendor(name: string) {
-    window.history.pushState(null, "", `?vendor=${encodeURIComponent(name)}`);
+    // Clicking the vendor already in the address adds no extra Back step.
+    if (new URLSearchParams(window.location.search).get("vendor") !== name) {
+      window.history.pushState(null, "", `?vendor=${encodeURIComponent(name)}`);
+    }
     // On a phone the vendor page sits below the list: bring it into view.
     if (window.innerWidth < 768) {
       requestAnimationFrame(() => document.getElementById("vendor-panel")?.scrollIntoView({ behavior: "smooth" }));
@@ -140,7 +144,7 @@ export default function ManagerHome() {
                         current?.name === v.name ? "bg-violet-50" : ""
                       }`}
                     >
-                      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${DOT[v.health]}`} title={HEALTH_LABEL[v.health]} />
+                      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${DOT[v.health]}`} title={healthLabel(v.health, settings.orderCoverWeeks)} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-zinc-800" title={v.name}>{v.name}</span>
                         {v.salesAtRisk > 0 && (
@@ -155,13 +159,15 @@ export default function ManagerHome() {
               {vendors.length === 0 && <p className="p-4 text-sm text-zinc-500">No vendors match.</p>}
               <p className="flex flex-wrap gap-3 border-t border-zinc-200 px-3 py-2 text-xs text-zinc-500">
                 <Legend health="urgent" text="order now" />
-                <Legend health="soon" text={`within ${SOON_WEEKS} wks`} />
+                <Legend health="soon" text={`within ${settings.orderCoverWeeks} wks`} />
                 <Legend health="ok" text="ok" />
               </p>
             </aside>
 
             {/* Selected vendor: its items ranked by urgency */}
-            {current && <VendorPage key={current.name} v={current} />}
+            {current && dataDate && (
+              <VendorPage key={current.name} v={current} okAfterWeeks={settings.orderCoverWeeks} dataDate={dataDate} />
+            )}
           </div>
         </>
       )}

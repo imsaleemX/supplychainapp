@@ -49,7 +49,7 @@ test("vendors are sorted by urgent items, then sales at risk", () => {
   );
 });
 
-test("health dot: red = urgent, amber = order within 4 weeks, grey = ok", () => {
+test("health dot: red = urgent, amber = order within the order cover weeks, grey = ok", () => {
   assert.equal(byName["Vendor Urgent"].health, "urgent");
   assert.equal(byName["Vendor Small risk"].health, "urgent");
   assert.equal(byName["Vendor Soon"].health, "soon");
@@ -127,4 +127,30 @@ test("needs action = order now, order by, liquidate", () => {
     GROUP_ORDER.filter(needsAction),
     ["order-now", "order-by", "liquidate"],
   );
+});
+
+test("the ok cut-off follows the order cover setting", () => {
+  // 38 wks of stock → last order date in 9 wks: "order by" with 13 wks cover, "ok" with 8
+  const items = summariseVendors([item("V", 10, 380)], DEFAULT_APP_SETTINGS, DATE).vendors[0].items;
+  assert.equal(rankItems(items, 13)[0].group, "order-by");
+  assert.equal(rankItems(items, 8)[0].group, "ok");
+});
+
+test("every row has a unique key, even with no item codes or duplicate rows", () => {
+  const noCodes = [item("V", 5, 10, { code: "", name: "A" }), item("V", 6, 10, { code: "", name: "B" }), item("V", 5, 10, { code: "", name: "A" })];
+  const keys = summariseVendors(noCodes, DEFAULT_APP_SETTINGS, DATE).vendors[0].items.map((x) => x.key);
+  assert.equal(new Set(keys).size, 3);
+});
+
+test("row keys stay the same when settings change", () => {
+  const keysWith = (orderCoverWeeks: number) =>
+    summariseVendors(items, { ...DEFAULT_APP_SETTINGS, orderCoverWeeks }, DATE).vendors.flatMap((v) => v.items.map((x) => x.key)).sort();
+  assert.deepEqual(keysWith(13), keysWith(8));
+});
+
+test("'order soon' in the vendor list uses the order cover weeks, like the vendor page", () => {
+  // 38 wks of stock → last order date in 9 wks
+  const one = [item("V", 10, 380)];
+  assert.equal(summariseVendors(one, { ...DEFAULT_APP_SETTINGS, orderCoverWeeks: 13 }, DATE).vendors[0].soon, 1);
+  assert.equal(summariseVendors(one, { ...DEFAULT_APP_SETTINGS, orderCoverWeeks: 8 }, DATE).vendors[0].health, "ok");
 });

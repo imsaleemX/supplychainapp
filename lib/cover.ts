@@ -256,6 +256,24 @@ export function plan(item: Item, s: PlanSettings, onOrderQty = 0): Plan {
   };
 }
 
+/**
+ * Spot and forward cover in weeks, for the item panel (issue #5).
+ * Spot cover    = stock value ÷ this month's sales cost per week. "Sales Cost MTD"
+ *                 covers day 1 of the month up to the data date.
+ * Forward cover = stock value ÷ (90-day sales cost ÷ 12.86 weeks).
+ * Null when there were no sales in that period. Negative stock counts as 0.
+ */
+export function covers(item: Item, dataDate: Date): { spot: number | null; forward: number | null } {
+  const stock = Math.max(item.stockValue, 0);
+  const mtdDays = dataDate.getUTCDate();
+  const mtdWeekly = (item.salesCostMtd / mtdDays) * 7;
+  const weekly90 = item.salesCost90 / WEEKS_IN_90_DAYS;
+  return {
+    spot: mtdWeekly > 0 ? stock / mtdWeekly : null,
+    forward: weekly90 > 0 ? stock / weekly90 : null,
+  };
+}
+
 function noOrder() {
   return {
     weeksLeft: null,
