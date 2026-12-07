@@ -138,7 +138,7 @@ export type Action = "Order now" | "Order by" | "Liquidate" | "No demand";
 export type Plan = {
   /** 2026 units scaled up to a full year, because 2026 is not over yet. */
   annualised26: number;
-  /** Average yearly growth (0.5 = +50%), after the −50%…+100% limit. */
+  /** Growth used for 2027: last year's growth, 2026 vs 2025 (0.5 = +50%), after the −50%…+100% limit. */
   growth: number;
   /** Units expected to sell in 2027. */
   forecast27: number;
