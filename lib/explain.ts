@@ -47,13 +47,15 @@ export function whyLine(p: Plan, s: Pick<PlanSettings, "leadTimeWeeks" | "safety
     return `${head}${fmt(target, 0)} − ${fmt(p.stockQty, 0)} stock − ${fmt(p.onOrderQty, 0)} on order = ${fmt(result, 0)}${tail}`;
   }
 
-  // Part units (e.g. 50.5 in stock): show one decimal, then say how it is rounded up.
-  const target = Math.round(p.targetQty * 10) / 10;
-  const stock = Math.round(p.stockQty * 10) / 10;
-  const onOrder = Math.round(p.onOrderQty * 10) / 10;
-  const result = Math.round((target - stock - onOrder) * 10) / 10;
+  // Part units (e.g. 50.5 in stock): show up to two decimals, then say how it is
+  // rounded up. Two decimals keep e.g. 419.04 from showing as a whole "419".
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const target = r2(p.targetQty);
+  const stock = r2(p.stockQty);
+  const onOrder = r2(p.onOrderQty);
+  const result = r2(target - stock - onOrder);
   const roundedNote = p.suggestedQty > 0 && result !== p.suggestedQty ? `, rounded up to ${fmt(p.suggestedQty, 0)}` : "";
-  return `${head}${fmt(target)} − ${fmt(stock)} stock − ${fmt(onOrder)} on order = ${fmt(result)}${roundedNote}${tail}`;
+  return `${head}${fmt(target, 2)} − ${fmt(stock, 2)} stock − ${fmt(onOrder, 2)} on order = ${fmt(result, 2)}${roundedNote}${tail}`;
 }
 
 /** "1 wk late", "3 wks late", or "" when less than half a week late. Same rule in the panel and the table. */

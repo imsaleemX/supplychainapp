@@ -88,3 +88,16 @@ test("weeks late: '1 wk', 'N wks', nothing under half a week", () => {
   assert.equal(lateText(1.2), "1 wk late");
   assert.equal(lateText(24), "24 wks late");
 });
+
+test("why line never shows a whole number being rounded up (419.04 → 420)", () => {
+  // target 419.54, stock 0.5 → exactly 419.04 → order 420
+  const p = plan(steady(419.54 / 42, { stockQty: 0.5 }), S);
+  assert.equal(p.suggestedQty, 420);
+  assert.match(whyLine(p, S), /≈ 419\.54 − 0\.5 stock − 0 on order = 419\.04, rounded up to 420$/);
+});
+
+test("why line adds up with part units on order", () => {
+  const p = plan(steady(10, { stockQty: 50 }), S, 20.25);
+  assert.equal(p.suggestedQty, 350); // 420 − 50 − 20.25 = 349.75
+  assert.match(whyLine(p, S), /≈ 420 − 50 stock − 20\.25 on order = 349\.75, rounded up to 350$/);
+});

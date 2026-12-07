@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 import { readSheet } from "read-excel-file/browser";
 import { rowsToItems, type Item } from "./cover.ts";
 import { parseDrafts, type DraftLine, type Drafts } from "./drafts.ts";
+import { parseOrders, type Order } from "./orders.ts";
 import { DEFAULT_APP_SETTINGS, parseSettings, type AppSettings } from "./settings.ts";
 
 const KEY_ITEMS = "cover-dashboard:items";
@@ -38,7 +39,7 @@ function createStore<T>(initial: T, init?: () => void) {
 }
 
 /** Today's date in the user's own time zone, as YYYY-MM-DD. */
-const todayIso = () => {
+export const todayIso = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
@@ -219,4 +220,48 @@ export function removeFromDraft(vendor: string, key: string) {
 
 export function useDrafts(): Drafts {
   return useSyncExternalStore(draftStore.subscribe, draftStore.get, () => NO_DRAFTS);
+}
+
+/** Replaces a vendor's whole draft (used to pre-fill a new draft). */
+export function setDraft(vendor: string, lines: Record<string, DraftLine>) {
+  const next = { ...draftStore.get() };
+  if (Object.keys(lines).length) next[vendor] = lines;
+  else delete next[vendor];
+  saveDrafts(next);
+}
+
+/** Changes one line's quantity (only whole numbers above 0 are saved). */
+export function updateDraftQty(vendor: string, key: string, qty: number) {
+  const line = draftStore.get()[vendor]?.[key];
+  if (line && Number.isSafeInteger(qty) && qty > 0) addToDraft(vendor, key, { ...line, qty });
+}
+
+// ---------- confirmed orders (issue #7 saves them, issue #8 lists them) ----------
+
+const KEY_ORDERS = "orders:confirmed";
+const NO_ORDERS: Order[] = [];
+
+const orderStore = createStore<Order[]>(NO_ORDERS, () => {
+  try {
+    const saved = localStorage.getItem(KEY_ORDERS);
+    if (saved) orderStore.set(parseOrders(JSON.parse(saved)));
+  } catch {
+    // Broken saved orders: start empty.
+  }
+});
+
+/** Saves the order as On order and clears that vendor's draft. */
+export function confirmOrder(order: Order) {
+  const next = [...orderStore.get(), order];
+  orderStore.set(next);
+  try {
+    localStorage.setItem(KEY_ORDERS, JSON.stringify(next));
+  } catch {
+    // Storage full or blocked: the order is kept until the page is closed.
+  }
+  setDraft(order.vendor, {});
+}
+
+export function useOrders(): Order[] {
+  return useSyncExternalStore(orderStore.subscribe, orderStore.get, () => NO_ORDERS);
 }

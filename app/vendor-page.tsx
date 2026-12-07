@@ -8,8 +8,10 @@ import {
   type RankedItem,
   type VendorSummary,
 } from "@/lib/vendors";
-import { useDrafts } from "@/lib/store";
+import { prefillLines } from "@/lib/orders";
+import { setDraft, todayIso, useDrafts } from "@/lib/store";
 import ItemPanel, { ActionBadge } from "./item-panel";
+import OrderDraft from "./order-draft";
 
 const PAGE_SIZE = 50;
 
@@ -43,6 +45,9 @@ export default function VendorPage({
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const draftCount = Object.keys(useDrafts()[v.name] ?? {}).length;
+  // Date the draft order screen was opened (YYYY-MM-DD); null = closed.
+  const [orderToday, setOrderToday] = useState<string | null>(null);
+  const closeOrder = useCallback(() => setOrderToday(null), []);
   const [limit, setLimit] = useState(PAGE_SIZE);
   // Remember which item is open by its unique row key, and look it up in the
   // latest numbers, so the panel stays correct when settings or the data change.
@@ -74,9 +79,12 @@ export default function VendorPage({
             </p>
           </div>
           <button
-            disabled
-            title="Generating orders comes in issue #7"
-            className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() => {
+              // A new draft starts with the ORDER NOW items and orders due within 4 weeks.
+              if (draftCount === 0) setDraft(v.name, prefillLines(ranked));
+              setOrderToday(todayIso());
+            }}
+            className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white hover:bg-violet-800"
           >
             Generate order{draftCount ? ` (${draftCount} in draft)` : ""}
           </button>
@@ -170,6 +178,7 @@ export default function VendorPage({
       )}
 
       {open && <ItemPanel r={open} dataDate={dataDate} onClose={close} />}
+      {orderToday && <OrderDraft v={v} ranked={ranked} today={orderToday} onClose={closeOrder} />}
     </section>
   );
 }
