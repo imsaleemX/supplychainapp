@@ -36,7 +36,11 @@ function createStore<T>(initial: T, init?: () => void) {
   };
 }
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+/** Today's date in the user's own time zone, as YYYY-MM-DD. */
+const todayIso = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 // ---------- uploaded data ----------
 
@@ -64,11 +68,21 @@ function readMeta(): DataMeta {
   const raw = localStorage.getItem(KEY_META);
   try {
     const m = JSON.parse(raw ?? "");
-    if (m && typeof m.label === "string") return { label: m.label, uploadDate: m.uploadDate ?? null };
+    if (m && typeof m.label === "string" && typeof m.uploadDate === "string") {
+      return { label: m.label, uploadDate: m.uploadDate };
+    }
   } catch {
-    // Older versions saved the label as plain text.
+    // Older versions saved the label as plain text, without an upload date.
   }
-  return { label: raw ?? "Saved upload", uploadDate: null };
+  // No upload date saved: use today, and remember it so it stays the same.
+  // The "data as of" date can be corrected in Settings.
+  const meta = { label: raw && !raw.startsWith("{") ? raw : "Saved upload", uploadDate: todayIso() };
+  try {
+    localStorage.setItem(KEY_META, JSON.stringify(meta));
+  } catch {
+    // Can't save: today's date is still used for this visit.
+  }
+  return meta;
 }
 
 async function loadSaved() {
@@ -143,7 +157,11 @@ const settingsStore = createStore<AppSettings>(DEFAULT_APP_SETTINGS, () => {
 export function updateSettings(change: (s: AppSettings) => AppSettings) {
   const next = change(settingsStore.get());
   settingsStore.set(next);
-  localStorage.setItem(KEY_SETTINGS, JSON.stringify(next));
+  try {
+    localStorage.setItem(KEY_SETTINGS, JSON.stringify(next));
+  } catch {
+    // Storage full or blocked: the change still applies until the page is closed.
+  }
 }
 
 export function resetSettings() {

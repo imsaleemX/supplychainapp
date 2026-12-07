@@ -1,0 +1,78 @@
+// Checks the vendor summary against issue #3's acceptance criteria.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { dayOfYear, type Item } from "./cover.ts";
+import { DEFAULT_APP_SETTINGS } from "./settings.ts";
+import { summariseVendors } from "./vendors.ts";
+
+const DATE = "2026-12-07";
+const DAYS = dayOfYear(new Date(Date.UTC(2026, 11, 7)));
+
+// Made-up item selling `perWeek` units a week (one year of history, 0% growth), price 20, cost 5.
+function item(vendor: string, perWeek: number, stockQty: number, over: Partial<Item> = {}): Item {
+  const qty26 = (perWeek * 52 * DAYS) / 365;
+  return {
+    code: `${vendor}-${perWeek}-${stockQty}`,
+    name: "Sample",
+    vendor,
+    qty23: 0,
+    qty24: 0,
+    qty25: 0,
+    qty26,
+    sales26: qty26 * 20,
+    stockQty,
+    unitCost: 5,
+    stockValue: stockQty * 5,
+    salesCostMtd: 0,
+    salesCost90: perWeek > 0 ? 100 : 0,
+    ...over,
+  };
+}
+
+// Lead 19 + safety 10 = order when stock falls to 29 weeks.
+const items: Item[] = [
+  item("Vendor Urgent", 10, 0), // out of stock → order now, 19 wks lost
+  item("Vendor Urgent", 10, 50), // 5 wks left → order now, 14 wks lost
+  item("Vendor Soon", 10, 310), // 31 wks left → order in 2 weeks
+  item("Vendor Ok", 10, 1000), // 100 wks left
+  item("Vendor Ok", 0, 80, { salesCost90: 0 }), // liquidate, not counted
+  item("Vendor Small risk", 1, 0), // out of stock, small sales
+];
+
+const { vendors, totals } = summariseVendors(items, DEFAULT_APP_SETTINGS, DATE);
+const byName = Object.fromEntries(vendors.map((v) => [v.name, v]));
+
+test("vendors are sorted by urgent items, then sales at risk", () => {
+  assert.deepEqual(
+    vendors.map((v) => v.name),
+    ["Vendor Urgent", "Vendor Small risk", "Vendor Soon", "Vendor Ok"],
+  );
+});
+
+test("health dot: red = urgent, amber = order within 4 weeks, grey = ok", () => {
+  assert.equal(byName["Vendor Urgent"].health, "urgent");
+  assert.equal(byName["Vendor Small risk"].health, "urgent");
+  assert.equal(byName["Vendor Soon"].health, "soon");
+  assert.equal(byName["Vendor Ok"].health, "ok");
+});
+
+test("urgent count per vendor = items past their last order date", () => {
+  assert.equal(byName["Vendor Urgent"].urgent, 2);
+  assert.equal(byName["Vendor Soon"].urgent, 0);
+});
+
+test("totals: sales at risk, out of stock still selling, order now, order value", () => {
+  // Sales at risk: (19 + 14) wks × 10/wk × 20 + 19 wks × 1/wk × 20
+  assert.ok(Math.abs(totals.salesAtRisk - (33 * 10 * 20 + 19 * 20)) < 1e-6);
+  assert.equal(totals.outOfStock, 2);
+  assert.equal(totals.orderNow, 3);
+  // Order qty = weekly × 42 − stock: 420 + 370 + 42, at cost 5
+  assert.equal(totals.orderValue, (420 + 370 + 42) * 5);
+});
+
+test("a vendor's country sets its lead time", () => {
+  const s = { ...DEFAULT_APP_SETTINGS, vendorCountry: { "Vendor Soon": "Local" as const } };
+  const v = summariseVendors(items, s, DATE).vendors.find((x) => x.name === "Vendor Soon")!;
+  assert.equal(v.leadTimeWeeks, 2);
+  assert.equal(v.health, "ok"); // 31 wks of stock is plenty with a 2-week lead time
+});
