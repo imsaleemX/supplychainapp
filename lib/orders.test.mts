@@ -4,14 +4,16 @@ import assert from "node:assert/strict";
 import { readSheet } from "read-excel-file/node";
 import { dayOfYear, type Item } from "./cover.ts";
 import { DEFAULT_APP_SETTINGS } from "./settings.ts";
-import { rankItems, summariseVendors } from "./vendors.ts";
+import { openOrdersFor, rankItems, summariseVendors } from "./vendors.ts";
 import {
   addWeeks,
   daysOverdue,
   buildOrder,
   orderFileName,
   orderSheetRows,
+  lineId,
   lineValue,
+  matchOpenOrders,
   onOrderByKey,
   orderTotal,
   parseOrders,
@@ -152,7 +154,14 @@ test("open orders add up per item, with the earliest ETA; received orders don't 
     openOrder("o2", "2027-03-01", 50),
     openOrder("o3", "2027-01-01", 999, "received"),
   ]);
-  assert.deepEqual(m.get("k-now"), { qty: 150, eta: "2027-03-01" });
+  assert.deepEqual(m.get("k-now"), {
+    qty: 150,
+    eta: "2027-03-01",
+    arrivals: [
+      { qty: 100, eta: "2027-04-19" },
+      { qty: 50, eta: "2027-03-01" },
+    ],
+  });
 });
 
 test("on-order quantity changes cover, last order date and suggested qty", () => {
@@ -189,4 +198,31 @@ test("mark received (and undo) changes only that order", () => {
 test("received date survives saving and loading", () => {
   const saved = JSON.parse(JSON.stringify(withStatus([openOrder("o1", "2027-01-01", 10)], "o1", "received", "2026-12-07")));
   assert.equal(parseOrders(saved)[0].receivedDate, "2026-12-07");
+});
+
+test("overdue days are right across the new year", () => {
+  assert.equal(daysOverdue(openOrder("o1", "2026-12-30", 1), "2027-01-02"), 3);
+  assert.equal(daysOverdue(openOrder("o1", "2027-02-27", 1), "2027-03-01"), 2);
+});
+
+test("an order still counts after the item or vendor is renamed (matched by item code)", () => {
+  const order = { ...openOrder("o1", "2027-04-19", 100), lines: [{ key: "Old vendor\u0000C-1\u0000Old name", code: "C-1", name: "Old name", qty: 100, unitCost: 5 }] };
+  const { onOrder, unmatched } = matchOpenOrders([{ key: "New vendor\u0000C-1\u0000New name", code: "C-1" }], [order]);
+  assert.equal(onOrder.get("New vendor\u0000C-1\u0000New name")!.qty, 100);
+  assert.equal(unmatched.size, 0);
+});
+
+test("order lines that match no item are reported, not silently dropped", () => {
+  const order = { ...openOrder("o1", "2027-04-19", 100), lines: [{ key: "gone", code: "", name: "Gone", qty: 100, unitCost: 5 }] };
+  const { onOrder, unmatched } = matchOpenOrders([{ key: "other", code: "C-2" }], [order]);
+  assert.equal(onOrder.size, 0);
+  assert.deepEqual([...unmatched], [lineId("o1", "gone")]);
+});
+
+test("summariseVendors counts an order placed before a rename", () => {
+  const items = [item("now", 10, 50)];
+  const order = { ...openOrder("o1", "2027-04-19", 300), lines: [{ key: "old key", code: "C-now", name: "old name", qty: 300, unitCost: 5 }] };
+  const { onOrder } = openOrdersFor(items, [order]);
+  const v = summariseVendors(items, DEFAULT_APP_SETTINGS, DATE, onOrder).vendors[0];
+  assert.equal(v.items[0].plan.suggestedQty, 70); // 420 − 50 − 300
 });

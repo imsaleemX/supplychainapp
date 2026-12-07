@@ -2,7 +2,7 @@
 // engine for every item and adds the results up per vendor.
 
 import { plan, type Item, type Plan } from "./cover.ts";
-import type { OnOrder } from "./orders.ts";
+import { matchOpenOrders, type OnOrder, type Order } from "./orders.ts";
 import { isoToDate, leadTimeFor, planSettingsFor, type AppSettings, type Country } from "./settings.ts";
 
 /**
@@ -120,6 +120,29 @@ export function rankItems(items: PlannedItem[], okAfterWeeks = DEFAULT_OK_AFTER_
     );
 }
 
+/**
+ * Unique key per item row: vendor + item code + name, plus a counter when the
+ * same code and name appear twice (or the file has no Item Code column).
+ */
+export function rowKeys(items: Item[]): string[] {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const base = `${item.vendor}\u0000${item.code}\u0000${item.name}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return n === 1 ? base : `${base}\u0000${n}`;
+  });
+}
+
+/** Open orders matched to the items of the current data (see matchOpenOrders). */
+export function openOrdersFor(items: Item[], orders: Order[]) {
+  const keys = rowKeys(items);
+  return matchOpenOrders(
+    items.map((item, i) => ({ key: keys[i], code: item.code })),
+    orders,
+  );
+}
+
 export function summariseVendors(
   items: Item[],
   settings: AppSettings,
@@ -128,9 +151,9 @@ export function summariseVendors(
   onOrder: OnOrder = new Map(),
 ): { vendors: VendorSummary[]; totals: Totals } {
   const byVendor = new Map<string, VendorSummary>();
-  const seen = new Map<string, number>();
+  const keys = rowKeys(items);
 
-  for (const item of items) {
+  items.forEach((item, index) => {
     let v = byVendor.get(item.vendor);
     if (!v) {
       const lead = leadTimeFor(item.vendor, settings);
@@ -148,16 +171,17 @@ export function summariseVendors(
       };
       byVendor.set(item.vendor, v);
     }
-    const base = `${item.vendor}\u0000${item.code}\u0000${item.name}`;
-    const n = (seen.get(base) ?? 0) + 1;
-    seen.set(base, n);
-    const key = n === 1 ? base : `${base}\u0000${n}`;
+    const key = keys[index];
     const coming = onOrder.get(key);
     const p = plan(
       item,
       planSettingsFor(item.vendor, settings, dataDate),
       coming?.qty ?? 0,
-      coming ? isoToDate(coming.eta) : null,
+      // Each order's own arrival; if only a total is known, it arrives on the ETA.
+      (coming?.arrivals ?? (coming ? [{ qty: coming.qty, eta: coming.eta }] : [])).map((a) => ({
+        qty: a.qty,
+        eta: isoToDate(a.eta),
+      })),
     );
     v.items.push(coming ? { key, item, plan: p, onOrder: { qty: coming.qty, eta: coming.eta } } : { key, item, plan: p });
     if (p.action === "Order now") {
@@ -167,7 +191,7 @@ export function summariseVendors(
     if (isSoon(p, settings.orderCoverWeeks)) v.soon++;
     if (isOutOfStock(p)) v.outOfStock++;
     v.salesAtRisk += p.salesAtRisk;
-  }
+  });
 
   const vendors = [...byVendor.values()];
   for (const v of vendors) v.health = v.urgent > 0 ? "urgent" : v.soon > 0 ? "soon" : "ok";

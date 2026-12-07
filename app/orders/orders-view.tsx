@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useState } from "react";
-import { daysOverdue, lineValue, orderTotal, type Order } from "@/lib/orders";
-import { setOrderStatus, useOrders, useToday } from "@/lib/store";
+import { Fragment, useMemo, useState } from "react";
+import { daysOverdue, lineId, lineValue, orderTotal, type Order } from "@/lib/orders";
+import { setOrderStatus, useData, useOrders, useToday } from "@/lib/store";
+import { openOrdersFor } from "@/lib/vendors";
 import { isoShort } from "../item-panel";
 
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
@@ -17,6 +18,15 @@ export default function OrdersView() {
   // Today is only known in the browser; until then nothing is shown as overdue.
   const today = useToday();
   const [expanded, setExpanded] = useState<string | null>(null);
+
+  // Open order lines that match no item in the latest upload: they don't count
+  // as on order, so ordering again would be suggested. Shown as a warning.
+  const data = useData();
+  const unmatched = useMemo(
+    () => (data.status === "ready" ? openOrdersFor(data.items, orders).unmatched : new Set<string>()),
+    [data, orders],
+  );
+  const unmatchedIn = (o: Order) => o.lines.filter((l) => unmatched.has(lineId(o.id, l.key))).length;
 
   const overdue = (o: Order) => (today ? daysOverdue(o, today) : 0);
   const open = orders.filter((o) => o.status === "open").sort((a, b) => a.eta.localeCompare(b.eta));
@@ -61,6 +71,8 @@ export default function OrdersView() {
           <OrderTable
             orders={open}
             overdue={overdue}
+            unmatched={unmatched}
+            unmatchedIn={unmatchedIn}
             expanded={expanded}
             onToggle={(id) => setExpanded((e) => (e === id ? null : id))}
             action={(o) => (
@@ -84,6 +96,8 @@ export default function OrdersView() {
           <OrderTable
             orders={received}
             overdue={() => 0}
+            unmatched={new Set()}
+            unmatchedIn={() => 0}
             expanded={expanded}
             onToggle={(id) => setExpanded((e) => (e === id ? null : id))}
             action={(o) => (
@@ -104,12 +118,16 @@ export default function OrdersView() {
 function OrderTable({
   orders,
   overdue,
+  unmatched,
+  unmatchedIn,
   expanded,
   onToggle,
   action,
 }: {
   orders: Order[];
   overdue: (o: Order) => number;
+  unmatched: Set<string>;
+  unmatchedIn: (o: Order) => number;
   expanded: string | null;
   onToggle: (id: string) => void;
   action: (o: Order) => React.ReactNode;
@@ -131,6 +149,7 @@ function OrderTable({
         <tbody className="divide-y divide-zinc-100">
           {orders.map((o) => {
             const late = overdue(o);
+            const lost = unmatchedIn(o);
             const isOpen = expanded === o.id;
             return (
               <Fragment key={o.id}>
@@ -143,6 +162,14 @@ function OrderTable({
                     >
                       {o.vendor}
                     </Link>
+                    {lost > 0 && (
+                      <span
+                        className="mt-0.5 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
+                        title="These lines match no item in the latest Excel upload, so they don't count as on order."
+                      >
+                        ⚠ {lost} {lost === 1 ? "line" : "lines"} not in latest upload
+                      </span>
+                    )}
                   </td>
                   <td className="whitespace-nowrap px-4 py-2 text-zinc-600">{isoShort(o.placedDate)}</td>
                   <td className="whitespace-nowrap px-4 py-2">
@@ -184,7 +211,14 @@ function OrderTable({
                           {o.lines.map((l) => (
                             <tr key={l.key}>
                               <td className="py-1 font-mono text-zinc-500">{l.code || "–"}</td>
-                              <td className="max-w-96 truncate py-1 text-zinc-800" title={l.name}>{l.name}</td>
+                              <td className="max-w-96 truncate py-1 text-zinc-800" title={l.name}>
+                                {l.name}
+                                {unmatched.has(lineId(o.id, l.key)) && (
+                                  <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">
+                                    not in latest upload: not counted as on order
+                                  </span>
+                                )}
+                              </td>
                               <td className="py-1 text-right tabular-nums">{num(l.qty)}</td>
                               <td className="py-1 text-right tabular-nums">{money(l.unitCost)}</td>
                               <td className="py-1 text-right tabular-nums">{money(lineValue(l))}</td>

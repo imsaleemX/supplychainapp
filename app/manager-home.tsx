@@ -3,9 +3,8 @@
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { resolveDataDate } from "@/lib/settings";
-import { onOrderByKey } from "@/lib/orders";
 import { clearUpload, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
-import { summariseVendors, type Health, type VendorSummary } from "@/lib/vendors";
+import { openOrdersFor, summariseVendors, type Health, type VendorSummary } from "@/lib/vendors";
 import VendorPage from "./vendor-page";
 
 const compact = (n: number) =>
@@ -47,7 +46,10 @@ export default function ManagerHome() {
 
   // Confirmed orders that are not received yet count as stock already coming.
   const orders = useOrders();
-  const onOrder = useMemo(() => onOrderByKey(orders), [orders]);
+  const onOrder = useMemo(
+    () => (data.status === "ready" ? openOrdersFor(data.items, orders).onOrder : new Map()),
+    [data, orders],
+  );
 
   const summary = useMemo(
     () => (data.status === "ready" && dataDate ? summariseVendors(data.items, settings, dataDate, onOrder) : null),
