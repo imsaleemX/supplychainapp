@@ -57,6 +57,12 @@ export default function OrdersView() {
         />
       </section>
 
+      {data.status === "empty" && open.length > 0 && (
+        <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          No Excel uploaded yet. Upload it on the Vendors page to check that every order line still matches an item.
+        </p>
+      )}
+
       <section className="mt-6 rounded-lg border border-zinc-200 bg-white">
         <h2 className="border-b border-zinc-200 px-4 py-3 text-sm font-semibold text-zinc-900">Coming in (earliest ETA first)</h2>
         {open.length === 0 ? (

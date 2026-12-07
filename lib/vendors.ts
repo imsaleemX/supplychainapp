@@ -138,7 +138,7 @@ export function rowKeys(items: Item[]): string[] {
 export function openOrdersFor(items: Item[], orders: Order[]) {
   const keys = rowKeys(items);
   return matchOpenOrders(
-    items.map((item, i) => ({ key: keys[i], code: item.code })),
+    items.map((item, i) => ({ key: keys[i], code: item.code, vendor: item.vendor, name: item.name })),
     orders,
   );
 }
