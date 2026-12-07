@@ -38,8 +38,12 @@ export function prefillLines(ranked: RankedItem[]): Record<string, DraftLine> {
   return lines;
 }
 
-export const lineValue = (l: DraftLine) => l.qty * l.unitCost;
-export const orderTotal = (lines: DraftLine[]) => lines.reduce((t, l) => t + lineValue(l), 0);
+/** Money rounded to cents, as the supplier sees it. */
+export const cents = (n: number) => Math.round(n * 100) / 100;
+/** Line value = qty × unit cost rounded to cents, so every row adds up on paper. */
+export const lineValue = (l: DraftLine) => cents(l.qty * cents(l.unitCost));
+/** Total = sum of the line values shown, so it matches the rows exactly. */
+export const orderTotal = (lines: DraftLine[]) => cents(lines.reduce((t, l) => t + lineValue(l), 0));
 
 /** A quantity typed by the user: a whole number above 0, or null if not valid. */
 export function parseQty(text: string): number | null {
@@ -64,11 +68,10 @@ export function orderFileName(vendor: string, date: string): string {
 
 /** Rows for the Excel export: header, one row per line, then a total. */
 export function orderSheetRows(lines: DraftLine[]): Cell[][] {
-  const round2 = (n: number) => Math.round(n * 100) / 100;
   return [
     ["Item Code", "Item", "Qty", "Unit Cost", "Value"],
-    ...lines.map((l) => [l.code, l.name, l.qty, round2(l.unitCost), round2(lineValue(l))]),
-    ["", "Total", lines.reduce((t, l) => t + l.qty, 0), null, round2(orderTotal(lines))],
+    ...lines.map((l) => [l.code, l.name, l.qty, cents(l.unitCost), lineValue(l)]),
+    ["", "Total", lines.reduce((t, l) => t + l.qty, 0), null, orderTotal(lines)],
   ];
 }
 

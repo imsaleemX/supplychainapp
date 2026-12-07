@@ -4,6 +4,7 @@
 // planning settings. Saved in localStorage, so it stays after a reload.
 
 import { useSyncExternalStore } from "react";
+import { createStore } from "./create-store.ts";
 import { readSheet } from "read-excel-file/browser";
 import { rowsToItems, type Item } from "./cover.ts";
 import { parseDrafts, type DraftLine, type Drafts } from "./drafts.ts";
@@ -15,30 +16,6 @@ const KEY_META = "cover-dashboard:meta";
 const KEY_SETTINGS = "planning:settings";
 const DEMO_FILE = "/demo/sales-stock.xlsx";
 
-// ---------- small store helper ----------
-
-function createStore<T>(initial: T, init?: () => void) {
-  let value = initial;
-  let started = false;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => value,
-    set(next: T) {
-      value = next;
-      listeners.forEach((l) => l());
-    },
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      if (!started && init) {
-        started = true;
-        init();
-      }
-      return () => listeners.delete(listener);
-    },
-  };
-}
-
-/** Today's date in the user's own time zone, as YYYY-MM-DD. */
 export const todayIso = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -157,6 +134,7 @@ const settingsStore = createStore<AppSettings>(DEFAULT_APP_SETTINGS, () => {
 });
 
 export function updateSettings(change: (s: AppSettings) => AppSettings) {
+  settingsStore.load();
   const next = change(settingsStore.get());
   settingsStore.set(next);
   try {
@@ -205,11 +183,13 @@ function saveDrafts(next: Drafts) {
 }
 
 export function addToDraft(vendor: string, key: string, line: DraftLine) {
+  draftStore.load();
   const all = draftStore.get();
   saveDrafts({ ...all, [vendor]: { ...all[vendor], [key]: line } });
 }
 
 export function removeFromDraft(vendor: string, key: string) {
+  draftStore.load();
   const all = draftStore.get();
   const lines = { ...all[vendor] };
   delete lines[key];
@@ -224,6 +204,7 @@ export function useDrafts(): Drafts {
 
 /** Replaces a vendor's whole draft (used to pre-fill a new draft). */
 export function setDraft(vendor: string, lines: Record<string, DraftLine>) {
+  draftStore.load();
   const next = { ...draftStore.get() };
   if (Object.keys(lines).length) next[vendor] = lines;
   else delete next[vendor];
@@ -232,6 +213,7 @@ export function setDraft(vendor: string, lines: Record<string, DraftLine>) {
 
 /** Changes one line's quantity (only whole numbers above 0 are saved). */
 export function updateDraftQty(vendor: string, key: string, qty: number) {
+  draftStore.load();
   const line = draftStore.get()[vendor]?.[key];
   if (line && Number.isSafeInteger(qty) && qty > 0) addToDraft(vendor, key, { ...line, qty });
 }
@@ -252,6 +234,8 @@ const orderStore = createStore<Order[]>(NO_ORDERS, () => {
 
 /** Saves the order as On order and clears that vendor's draft. */
 export function confirmOrder(order: Order) {
+  // Load saved orders first, or a new order would replace them (no page shows orders yet).
+  orderStore.load();
   const next = [...orderStore.get(), order];
   orderStore.set(next);
   try {

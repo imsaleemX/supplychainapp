@@ -46,7 +46,6 @@ export default function OrderDraft({
   const [qtyText, setQtyText] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
   const [confirmed, setConfirmed] = useState<Order | null>(null);
-  const [exporting, setExporting] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   // Esc closes; focus starts on the close button; the page behind does not scroll.
@@ -86,7 +85,19 @@ export default function OrderDraft({
     if (n !== null) updateDraftQty(v.name, key, n);
   }
 
+  // Forget what was typed for a line when it is removed or added again, so the
+  // box always shows the quantity that is really in the draft.
+  function forgetTyped(key: string) {
+    setQtyText((t) => {
+      if (!(key in t)) return t;
+      const next = { ...t };
+      delete next[key];
+      return next;
+    });
+  }
+
   function addItem(r: RankedItem) {
+    forgetTyped(r.key);
     addToDraft(v.name, r.key, {
       code: r.item.code,
       name: r.item.name,
@@ -96,22 +107,21 @@ export default function OrderDraft({
     setSearch("");
   }
 
-  async function exportExcel() {
-    setExporting(true);
-    try {
-      const file = buildXlsx(orderSheetRows(entries.map(([, l]) => l)), v.name, [18, 60, 10, 12, 14]);
-      const blob = new Blob([file as BlobPart], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = orderFileName(v.name, today);
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } finally {
-      setExporting(false);
-    }
+  function exportExcel() {
+    const file = buildXlsx(orderSheetRows(entries.map(([, l]) => l)), v.name, {
+      columnWidths: [18, 60, 10, 12, 14],
+      moneyColumns: [3, 4],
+    });
+    const blob = new Blob([file as BlobPart], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = orderFileName(v.name, today);
+    a.click();
+    // Give slow browsers plenty of time to start the download before releasing it.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
   function confirm() {
@@ -172,6 +182,13 @@ export default function OrderDraft({
                   aria-label="Add an item"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Esc in a filled search box clears it instead of closing the draft.
+                    if (e.key === "Escape" && search) {
+                      e.stopPropagation();
+                      setSearch("");
+                    }
+                  }}
                   className="w-full rounded-md border border-zinc-300 px-3 py-1.5 text-sm"
                 />
                 {addable.length > 0 && (
@@ -200,7 +217,10 @@ export default function OrderDraft({
               {missingSuggested.length > 0 && (
                 <button
                   onClick={() => {
-                    for (const [key, l] of missingSuggested) addToDraft(v.name, key, l);
+                    for (const [key, l] of missingSuggested) {
+                      forgetTyped(key);
+                      addToDraft(v.name, key, l);
+                    }
                   }}
                   className="rounded-md border border-violet-300 px-3 py-1.5 text-sm text-violet-700 hover:bg-violet-50"
                 >
@@ -255,7 +275,10 @@ export default function OrderDraft({
                           <td className="px-4 py-2 text-right tabular-nums">{bad ? "–" : money(lineValue(l))}</td>
                           <td className="px-2 py-2 text-center">
                             <button
-                              onClick={() => removeFromDraft(v.name, key)}
+                              onClick={() => {
+                                forgetTyped(key);
+                                removeFromDraft(v.name, key);
+                              }}
                               aria-label={`Remove ${l.name}`}
                               title="Remove"
                               className="rounded px-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-red-700"
@@ -280,7 +303,7 @@ export default function OrderDraft({
               <div className="ml-auto flex gap-2">
                 <button
                   onClick={exportExcel}
-                  disabled={!entries.length || invalid || exporting}
+                  disabled={!entries.length || invalid}
                   className="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Export Excel
