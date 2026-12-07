@@ -44,7 +44,16 @@ export function safeSheetName(name: string): string {
 export function buildXlsx(
   rows: Cell[][],
   sheetName = "Order",
-  { columnWidths = [], moneyColumns = [] }: { columnWidths?: number[]; moneyColumns?: number[] } = {},
+  {
+    columnWidths = [],
+    moneyColumns = [],
+    fileDate,
+  }: {
+    columnWidths?: number[];
+    moneyColumns?: number[];
+    /** Date stored inside the file; fixed to make identical files for identical data. */
+    fileDate?: Date;
+  } = {},
 ): Uint8Array {
   const safeName = esc(safeSheetName(sheetName));
   const cols = columnWidths.length
@@ -105,5 +114,8 @@ export function buildXlsx(
       "</worksheet>",
   };
 
-  return zipSync(Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, strToU8(xml)])));
+  return zipSync(
+    Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, strToU8(xml)])),
+    fileDate ? { mtime: fileDate } : {},
+  );
 }

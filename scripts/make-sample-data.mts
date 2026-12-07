@@ -2,10 +2,12 @@
 // as the real commercial Excel export, so the live site has something to show
 // before anyone uploads their own file. No real vendors, items or costs.
 //
-// Run: node scripts/make-sample-data.mts
-// The random numbers use a fixed seed, so the data is the same every time.
+// Run: npm run sample-data   (works from any folder)
+// The random numbers use a fixed seed and the file date is fixed, so running
+// it again makes exactly the same file (git shows no change).
 
 import { mkdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { buildXlsx, type Cell } from "../lib/xlsx.ts";
 
 // Small seeded random number generator (mulberry32).
@@ -111,6 +113,9 @@ for (const vendor of VENDORS) {
   }
 }
 
-mkdirSync("public/sample", { recursive: true });
-writeFileSync("public/sample/sample-sales-stock.xlsx", buildXlsx(rows, "Sample data"));
-console.log(`Wrote public/sample/sample-sales-stock.xlsx: ${rows.length - 1} made-up items, ${VENDORS.length} vendors`);
+// Paths are worked out from this script's own location, not the current folder.
+const folder = fileURLToPath(new URL("../public/sample/", import.meta.url));
+const file = fileURLToPath(new URL("../public/sample/sample-sales-stock.xlsx", import.meta.url));
+mkdirSync(folder, { recursive: true });
+writeFileSync(file, buildXlsx(rows, "Sample data", { fileDate: new Date(2026, 11, 7) }));
+console.log(`Wrote ${file}: ${rows.length - 1} made-up items, ${VENDORS.length} vendors`);
