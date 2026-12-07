@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { covers } from "@/lib/cover";
-import { isoToDate } from "@/lib/settings";
+import { suggest } from "@/lib/explain";
+import { isoToDate, leadTimeFor } from "@/lib/settings";
+import { addToDraft, removeFromDraft, useDrafts, useSettings } from "@/lib/store";
 import type { RankedItem } from "@/lib/vendors";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -10,6 +12,7 @@ export const shortDate = (d: Date) =>
   `${String(d.getUTCDate()).padStart(2, "0")} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
+const compact = (n: number) => n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const weeks = (n: number | null) => (n === null ? "–" : n > 999 ? "999+ wks" : `${n < 10 ? n.toFixed(1) : Math.round(n)} wks`);
 
 export function ActionBadge({ r }: { r: RankedItem }) {
@@ -41,7 +44,7 @@ export function ActionBadge({ r }: { r: RankedItem }) {
   }
 }
 
-/** Side panel for one item: yearly sales chart (issue #5). The order suggestion comes in issue #6. */
+/** Side panel for one item: yearly sales chart (issue #5) and order suggestion (issue #6). */
 export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dataDate: string; onClose: () => void }) {
   // Close with Esc.
   useEffect(() => {
@@ -124,11 +127,75 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
           <Fact label="Forward cover" value={weeks(c.forward)} hint="stock ÷ last 90 days' sales" />
         </dl>
 
-        <p className="mt-6 rounded-md bg-zinc-50 px-4 py-3 text-sm text-zinc-500">
-          The suggested order quantity and the reason for it come next (issue #6).
-        </p>
+        <OrderSuggestion r={r} />
       </aside>
     </>
+  );
+}
+
+/** How much to order, when, and why (issue #6), with "Add to order". */
+function OrderSuggestion({ r }: { r: RankedItem }) {
+  const settings = useSettings();
+  const drafts = useDrafts();
+  const s = suggest(r.plan, {
+    leadTimeWeeks: leadTimeFor(r.item.vendor, settings).weeks,
+    safetyWeeks: settings.safetyWeeks,
+    orderCoverWeeks: settings.orderCoverWeeks,
+  });
+
+  if (s.kind === "none") {
+    return (
+      <section className="mt-6 rounded-lg border border-zinc-200 p-4">
+        <h3 className="text-sm font-semibold text-zinc-900">Order suggestion</h3>
+        <p className="mt-1 text-sm text-zinc-600">{s.reason}</p>
+      </section>
+    );
+  }
+
+  const inDraft = drafts[r.item.vendor]?.[r.key];
+  const late = s.when.now;
+  return (
+    <section className={`mt-6 rounded-lg border p-4 ${late ? "border-red-200 bg-red-50" : "border-zinc-200"}`}>
+      <h3 className="text-sm font-semibold text-zinc-900">Order suggestion</h3>
+      <p className="mt-2 text-base text-zinc-900">
+        Suggested order: <span className="font-bold tabular-nums">{num(s.qty)} units</span>{" "}
+        <span className="text-sm text-zinc-600">({compact(s.value)} at cost)</span>
+      </p>
+      <p className={`mt-1 text-sm font-semibold ${late ? "text-red-700" : "text-zinc-800"}`}>
+        {s.when.now
+          ? `Place order: NOW${s.when.weeksLate >= 0.5 ? ` (${Math.round(s.when.weeksLate)} wks late)` : ""}`
+          : `Place order by ${shortDate(s.when.date)}`}
+      </p>
+      {s.risk && s.risk.weeksOutOfStock > 0 && (
+        <p className="mt-1 text-sm text-red-700">
+          Expected out of stock: {s.risk.weeksOutOfStock.toFixed(1)} wks · Sales at risk: {compact(s.risk.salesAtRisk)}
+        </p>
+      )}
+      <p className="mt-3 text-xs leading-5 text-zinc-600">
+        <span className="font-semibold text-zinc-700">Why: </span>
+        {s.why}
+      </p>
+      <div className="mt-4">
+        {inDraft ? (
+          <div className="flex items-center gap-3 text-sm">
+            <span className="font-medium text-emerald-700">✓ In {r.item.vendor}&apos;s draft order ({num(inDraft.qty)} units)</span>
+            <button onClick={() => removeFromDraft(r.item.vendor, r.key)} className="text-zinc-500 underline hover:text-zinc-800">
+              Remove
+            </button>
+          </div>
+        ) : (
+          <button
+            disabled={s.qty <= 0}
+            onClick={() =>
+              addToDraft(r.item.vendor, r.key, { code: r.item.code, name: r.item.name, qty: s.qty, unitCost: r.item.unitCost })
+            }
+            className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {s.qty > 0 ? "Add to order" : "Nothing to order yet"}
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 

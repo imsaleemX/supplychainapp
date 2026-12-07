@@ -8,6 +8,7 @@ import {
   type RankedItem,
   type VendorSummary,
 } from "@/lib/vendors";
+import { useDrafts } from "@/lib/store";
 import ItemPanel, { ActionBadge } from "./item-panel";
 
 const PAGE_SIZE = 50;
@@ -41,6 +42,7 @@ export default function VendorPage({
   dataDate: string;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
+  const draftCount = Object.keys(useDrafts()[v.name] ?? {}).length;
   const [limit, setLimit] = useState(PAGE_SIZE);
   // Remember which item is open by its unique row key, and look it up in the
   // latest numbers, so the panel stays correct when settings or the data change.
@@ -76,7 +78,7 @@ export default function VendorPage({
             title="Generating orders comes in issue #7"
             className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Generate order
+            Generate order{draftCount ? ` (${draftCount} in draft)` : ""}
           </button>
         </div>
         <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
