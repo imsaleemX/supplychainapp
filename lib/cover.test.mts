@@ -2,7 +2,7 @@
 // Run with: npm test   (uses Node's built-in test runner, no extra packages)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { annualise, covers, dayOfYear, plan, weeksOutOfStockBefore, yearlyGrowth, yearOnYear, type Item, type PlanSettings } from "./cover.ts";
+import { annualise, covers, dayOfYear, isEmptyItem, plan, weeksOutOfStockBefore, yearlyGrowth, yearOnYear, type Item, type PlanSettings } from "./cover.ts";
 
 const DATA_DATE = new Date(Date.UTC(2026, 11, 7)); // 7 Dec 2026
 const SETTINGS: PlanSettings = {
@@ -213,4 +213,12 @@ test("plan uses every arrival for sales at risk", () => {
   ]);
   close(p.weeksOutOfStock, 15);
   close(p.salesAtRisk, 15 * 10 * 20);
+});
+
+test("an item is empty only with no stock and no sales", () => {
+  assert.equal(isEmptyItem(item({ stockQty: 0, qty26: 0, salesCost90: 0 })), true);
+  assert.equal(isEmptyItem(item({ stockQty: -5, qty26: 0, salesCost90: 0 })), true);
+  assert.equal(isEmptyItem(item({ stockQty: 10, qty26: 0, salesCost90: 0 })), false); // stock to liquidate
+  assert.equal(isEmptyItem(item({ stockQty: 0, qty26: 3, salesCost90: 0 })), false); // sold this year
+  assert.equal(isEmptyItem(item({ stockQty: 0, qty26: 0, salesCost90: 50 })), false); // sold recently
 });

@@ -248,8 +248,8 @@ function OrderSuggestion({ r }: { r: RankedItem }) {
 type Bar = { year: string; value: number; ytd?: number; note?: string; forecast?: boolean };
 
 /**
- * Plain SVG bar chart. Under each year it shows the change against the year
- * before; hovering (or tapping, on a phone) a bar shows its units.
+ * Plain SVG bar chart. Each bar shows its units on top and, under the year,
+ * the change against the year before. Hovering or tapping a bar highlights it.
  */
 function SalesChart({ years }: { years: Bar[] }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -288,11 +288,17 @@ function SalesChart({ years }: { years: Bar[] }) {
               <rect x={x} y={base - full} width={barW} height={full - solid} fill={colour} opacity={hover === null || hover === i ? 0.35 : 0.2} rx={2} />
             )}
             <rect x={x} y={base - solid} width={barW} height={solid} fill={colour} opacity={hover === null || hover === i ? 1 : 0.6} rx={2} />
-            {hover === i && (
-              <text x={x + barW / 2} y={base - full - 6} textAnchor="middle" fontSize="11" fontWeight="600" fill="#18181b">
-                {num(y.value)}
-              </text>
-            )}
+            {/* units sold (or forecast) above every bar; hovering makes it bold */}
+            <text
+              x={x + barW / 2}
+              y={base - full - 5}
+              textAnchor="middle"
+              fontSize="10.5"
+              fontWeight={hover === i ? 700 : 500}
+              fill={y.forecast ? "#15803d" : "#3f3f46"}
+            >
+              {num(y.value)}
+            </text>
             <text x={x + barW / 2} y={base + 16} textAnchor="middle" fontSize="12" fill="#3f3f46">
               {y.year}
             </text>

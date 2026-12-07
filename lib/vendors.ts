@@ -1,7 +1,7 @@
 // Vendor summary for the manager home (issue #3): runs the forecast & order
 // engine for every item and adds the results up per vendor.
 
-import { plan, type Item, type Plan } from "./cover.ts";
+import { isEmptyItem, plan, type Item, type Plan } from "./cover.ts";
 import { matchOpenOrders, type OnOrder, type Order } from "./orders.ts";
 import { isoToDate, leadTimeFor, planSettingsFor, type AppSettings, type Country } from "./settings.ts";
 
@@ -154,6 +154,9 @@ export function summariseVendors(
   const keys = rowKeys(items);
 
   items.forEach((item, index) => {
+    // Items with no stock and no sales are hidden. Row keys are still worked
+    // out on the full list above, so they match the open orders.
+    if (isEmptyItem(item)) return;
     let v = byVendor.get(item.vendor);
     if (!v) {
       const lead = leadTimeFor(item.vendor, settings);

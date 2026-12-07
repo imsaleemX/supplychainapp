@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   analyse,
+  isEmptyItem,
   DEFAULT_SETTINGS,
   STATUS_HELP,
   STATUS_ORDER,
@@ -86,9 +87,10 @@ export default function Dashboard() {
 
   const analysed = useMemo(
     () =>
-      (items ?? []).map((i) =>
-        analyse(i, { ...settings, mtdDays, leadTimeWeeks: leadTimeFor(i.vendor, appSettings).weeks }),
-      ),
+      (items ?? [])
+        // Items with no stock and no sales are hidden (owner's request).
+        .filter((i) => !isEmptyItem(i))
+        .map((i) => analyse(i, { ...settings, mtdDays, leadTimeWeeks: leadTimeFor(i.vendor, appSettings).weeks })),
     [items, settings, appSettings, mtdDays],
   );
 

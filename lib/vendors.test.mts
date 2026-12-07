@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dayOfYear, type Item } from "./cover.ts";
 import { DEFAULT_APP_SETTINGS } from "./settings.ts";
-import { GROUP_ORDER, isListView, listFor, needsAction, rankItems, summariseVendors } from "./vendors.ts";
+import { GROUP_ORDER, isListView, listFor, needsAction, rankItems, rowKeys, summariseVendors } from "./vendors.ts";
 
 const DATE = "2026-12-07";
 const DAYS = dayOfYear(new Date(Date.UTC(2026, 11, 7)));
@@ -85,7 +85,7 @@ test("items are ranked: order now (most at risk) → order by (soonest) → ok �
     item("V", 0, 80, { name: "liquidate", salesCost90: 0 }),
     item("V", 10, 380, { name: "order by later" }), // 38 wks → order in 9 wks
     item("V", 10, 0, { name: "order now big" }), // 19 wks lost × 10/wk
-    item("V", 0, 0, { name: "no demand", salesCost90: 0 }),
+    item("V", 0, 0, { name: "no demand", salesCost90: 100 }), // sold recently, none this year: no demand, still shown
     item("V", 10, 310, { name: "order by soon" }), // 31 wks → order in 2 wks
     item("V", 2, 0, { name: "order now small" }), // 19 wks lost × 2/wk
     item("V", 20, 10000, { name: "ok fast" }), // 500 wks → ok
@@ -177,4 +177,18 @@ test("dashboard lists are sorted: biggest sales at risk first; order soon by dat
   for (const builtIn of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
     assert.ok(!isListView(builtIn), builtIn);
   }
+});
+
+test("items with no stock and no sales are hidden, without shifting other row keys", () => {
+  const list: Item[] = [
+    item("V", 0, 0, { code: "E", name: "Empty", salesCost90: 0 }), // no stock, no sales → hidden
+    item("V", 0, -3, { code: "N", name: "Negative empty", salesCost90: 0 }), // negative stock, no sales → hidden
+    item("V", 0, 40, { code: "L", name: "Liquidate", salesCost90: 0 }), // stock but no sales → kept
+    item("V", 5, 0, { code: "S", name: "Selling, out of stock" }), // sales but no stock → kept
+  ];
+  const v = summariseVendors(list, DEFAULT_APP_SETTINGS, DATE).vendors[0];
+  assert.deepEqual(v.items.map((x) => x.item.name), ["Liquidate", "Selling, out of stock"]);
+  // Keys are the same as for the full list, so open orders still match.
+  const keys = rowKeys(list);
+  assert.deepEqual(v.items.map((x) => x.key), [keys[2], keys[3]]);
 });
