@@ -20,27 +20,32 @@ export const ITEM_SORT_VALUE: Record<ItemSortKey, (r: RankedItem) => number | nu
 export type ItemSort = { key: ItemSortKey; dir: SortDir } | null;
 
 /**
- * A clickable column header. First click sorts high to low (▼), the next low
- * to high (▲). Items without a value always go last.
+ * A clickable column header. Number columns: first click high to low (▼), the
+ * next low to high (▲); items without a value always go last. Text columns
+ * (text=true): first click A→Z, the next Z→A.
  */
-export function SortHeader({
+export function SortHeader<K extends string>({
   label,
   sortKey,
   sort,
   onSort,
   align = "right",
+  text = false,
 }: {
   label: string;
-  sortKey: ItemSortKey;
-  sort: ItemSort;
-  onSort: (key: ItemSortKey) => void;
+  sortKey: K;
+  sort: { key: K; dir: SortDir } | null;
+  onSort: (key: K) => void;
   align?: "left" | "right";
+  text?: boolean;
 }) {
   const active = sort?.key === sortKey;
+  const dir = active ? sort!.dir : text ? "asc" : "desc";
+  const describe = (d: SortDir) => (text ? (d === "asc" ? "A to Z" : "Z to A") : d === "desc" ? "High to low" : "Low to high");
   return (
     <th
       className={`px-3 py-2 font-medium ${align === "right" ? "text-right" : "text-left"}`}
-      aria-sort={active ? (sort!.dir === "desc" ? "descending" : "ascending") : "none"}
+      aria-sort={active ? (dir === "desc" ? "descending" : "ascending") : "none"}
     >
       <button
         onClick={(e) => {
@@ -48,11 +53,11 @@ export function SortHeader({
           onSort(sortKey);
         }}
         className={`inline-flex items-center gap-1 whitespace-nowrap hover:text-violet-700 ${active ? "text-violet-700" : ""}`}
-        title={active ? (sort!.dir === "desc" ? "High to low: click for low to high" : "Low to high: click for high to low") : "Sort high to low"}
+        title={active ? `${describe(dir)}: click for ${describe(dir === "desc" ? "asc" : "desc").toLowerCase()}` : `Sort ${describe(dir).toLowerCase()}`}
       >
         {label}
         <span aria-hidden="true" className={active ? "" : "text-zinc-300"}>
-          {active ? (sort!.dir === "desc" ? "▼" : "▲") : "▼"}
+          {text ? (dir === "asc" ? "A→Z" : "Z→A") : dir === "desc" ? "▼" : "▲"}
         </span>
       </button>
     </th>

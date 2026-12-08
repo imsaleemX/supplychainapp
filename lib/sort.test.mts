@@ -1,7 +1,7 @@
 // Checks sorting (high to low by default) and the sell-through formula.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { nextSort, sortByNumber } from "./sort.ts";
+import { nextSort, sortByNumber, sortByText } from "./sort.ts";
 import { sellThrough, type Item } from "./cover.ts";
 
 test("high to low, low to high, and empty values always last", () => {
@@ -29,4 +29,15 @@ test("sell-through = sold in 2026 ÷ (sold in 2026 + stock)", () => {
   assert.equal(sellThrough(item(30, 0)), 1); // sold out
   assert.equal(sellThrough(item(30, -10)), 1); // negative stock counts as 0
   assert.equal(sellThrough(item(0, 0)), null); // nothing to sell
+});
+
+test("text sort: A→Z and Z→A, ignoring case", () => {
+  const rows = ["beta", "Alpha", "gamma"];
+  assert.deepEqual(sortByText(rows, (r) => r, "asc"), ["Alpha", "beta", "gamma"]);
+  assert.deepEqual(sortByText(rows, (r) => r, "desc"), ["gamma", "beta", "Alpha"]);
+});
+
+test("a text column starts A→Z when first clicked", () => {
+  assert.deepEqual(nextSort(null, "vendor", "asc"), { key: "vendor", dir: "asc" });
+  assert.deepEqual(nextSort({ key: "vendor", dir: "asc" }, "vendor", "asc"), { key: "vendor", dir: "desc" });
 });
