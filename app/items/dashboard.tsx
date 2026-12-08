@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   analyse,
   isEmptyItem,
@@ -13,7 +13,9 @@ import {
   type Status,
 } from "@/lib/cover";
 import { isoToDate, leadTimeFor, resolveDataDate } from "@/lib/settings";
-import { clearUpload, isBuiltInData, uploadExcel, useData, useSettings } from "@/lib/store";
+import { clearUpload, isBuiltInData, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
+import { openOrdersFor, rankItems, rowKeys, summariseVendors, type RankedItem } from "@/lib/vendors";
+import ItemPanel from "../item-panel";
 
 const STORE_SETTINGS = "cover-dashboard:settings";
 const PAGE_SIZE = 100;
@@ -85,14 +87,34 @@ export default function Dashboard() {
     if (settingsLoaded) localStorage.setItem(STORE_SETTINGS, JSON.stringify(settings));
   }, [settings, settingsLoaded]);
 
-  const analysed = useMemo(
-    () =>
-      (items ?? [])
+  const analysed = useMemo(() => {
+    const list = items ?? [];
+    // Row keys are worked out on the full list, the same way as on the Vendors page.
+    const keys = rowKeys(list);
+    return (
+      list
+        .map((i, index) => ({
+          ...analyse(i, { ...settings, mtdDays, leadTimeWeeks: leadTimeFor(i.vendor, appSettings).weeks }),
+          key: keys[index],
+        }))
         // Items with no stock and no sales are hidden (owner's request).
-        .filter((i) => !isEmptyItem(i))
-        .map((i) => analyse(i, { ...settings, mtdDays, leadTimeWeeks: leadTimeFor(i.vendor, appSettings).weeks })),
-    [items, settings, appSettings, mtdDays],
-  );
+        .filter((a) => !isEmptyItem(a))
+    );
+  }, [items, settings, appSettings, mtdDays]);
+
+  // The same per-item plan as the Vendors page, so a row opens the same item
+  // panel (yearly sales chart, forecast, order suggestion, open to buy).
+  const orders = useOrders();
+  const rankedByKey = useMemo(() => {
+    const map = new Map<string, RankedItem>();
+    if (!items || !dataDate) return map;
+    const { vendors } = summariseVendors(items, appSettings, dataDate, openOrdersFor(items, orders).onOrder);
+    for (const v of vendors) for (const r of rankItems(v.items, appSettings.orderCoverWeeks)) map.set(r.key, r);
+    return map;
+  }, [items, appSettings, dataDate, orders]);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const closeItem = useCallback(() => setOpenKey(null), []);
+  const openItem = openKey === null ? null : (rankedByKey.get(openKey) ?? null);
 
   const counts = useMemo(() => {
     const c = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0])) as Record<Status, number>;
@@ -324,8 +346,13 @@ export default function Dashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
-                    {rows.slice(0, limit).map((a, i) => (
-                      <tr key={`${a.code}-${i}`} className="hover:bg-zinc-50">
+                    {rows.slice(0, limit).map((a) => (
+                      <tr
+                        key={a.key}
+                        onClick={() => setOpenKey(a.key)}
+                        title="Show yearly sales and details"
+                        className={`cursor-pointer hover:bg-violet-50 ${openKey === a.key ? "bg-violet-50" : ""}`}
+                      >
                         <td className="max-w-80 px-3 py-2">
                           <div className="truncate text-zinc-900" title={a.name}>{a.name}</div>
                           <div className="font-mono text-xs text-zinc-400">{a.code}</div>
@@ -392,6 +419,7 @@ export default function Dashboard() {
           </p>
         </>
       )}
+      {openItem && dataDate && <ItemPanel r={openItem} dataDate={dataDate} onClose={closeItem} />}
     </main>
   );
 }
