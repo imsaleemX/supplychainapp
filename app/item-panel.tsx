@@ -276,13 +276,13 @@ function OpenToBuy({ r }: { r: RankedItem }) {
   );
 }
 
-type Bar = { year: string; value: number; ytd?: number; note?: string; forecast?: boolean };
+export type Bar = { year: string; value: number; ytd?: number; note?: string; forecast?: boolean };
 
 /**
  * Plain SVG bar chart. Each bar shows its units on top and, under the year,
  * the change against the year before. Hovering or tapping a bar highlights it.
  */
-function SalesChart({ years }: { years: Bar[] }) {
+export function SalesChart({ years }: { years: Bar[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const yoy = yearOnYear(years.map((y) => y.value));
   const W = 360;
@@ -355,7 +355,7 @@ function SalesChart({ years }: { years: Bar[] }) {
   );
 }
 
-function Fact({ label, value, hint, warn }: { label: string; value: string; hint?: string; warn?: boolean }) {
+export function Fact({ label, value, hint, warn }: { label: string; value: string; hint?: string; warn?: boolean }) {
   return (
     <div>
       <dt className="text-xs text-zinc-500">{label}</dt>

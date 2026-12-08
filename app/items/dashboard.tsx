@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   analyse,
   isEmptyItem,
@@ -15,6 +15,8 @@ import {
 import { isoToDate, leadTimeFor, resolveDataDate } from "@/lib/settings";
 import { clearUpload, isBuiltInData, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
 import { openOrdersFor, rankItems, rowKeys, summariseVendors, type RankedItem } from "@/lib/vendors";
+import { groupRows, sumRows, type Summed } from "@/lib/groups";
+import GroupPanel from "../group-panel";
 import ItemPanel from "../item-panel";
 
 const STORE_SETTINGS = "cover-dashboard:settings";
@@ -115,6 +117,22 @@ export default function Dashboard() {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const closeItem = useCallback(() => setOpenKey(null), []);
   const openItem = openKey === null ? null : (rankedByKey.get(openKey) ?? null);
+  // Collections (SKUs of one design, found from the item name): the one shown
+  // in the side panel and the ones opened up in the table.
+  const [openGroupKey, setOpenGroupKey] = useState<string | null>(null);
+  const closeGroup = useCallback(() => setOpenGroupKey(null), []);
+  const openItemFromGroup = useCallback((key: string) => {
+    setOpenGroupKey(null);
+    setOpenKey(key);
+  }, []);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggleExpanded = (key: string) =>
+    setExpanded((cur) => {
+      const next = new Set(cur);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   const counts = useMemo(() => {
     const c = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0])) as Record<Status, number>;
@@ -175,6 +193,44 @@ export default function Dashboard() {
       return (x < y ? -1 : 1) * dir;
     });
   }, [analysed, statuses, vendor, search, sort]);
+
+  // Items of one collection are shown as one row; the totals row adds up everything listed.
+  const tableRows = useMemo(() => groupRows(rows), [rows]);
+  const groupCount = tableRows.filter((r) => r.kind === "group").length;
+  const listTotal = useMemo(() => sumRows(rows, mtdDays), [rows, mtdDays]);
+  const openGroupRow = tableRows.find((r) => r.kind === "group" && r.key === openGroupKey);
+  const openGroup =
+    openGroupRow && openGroupRow.kind === "group"
+      ? {
+          ...openGroupRow,
+          ranked: openGroupRow.members.map((m) => rankedByKey.get(m.key)).filter((r): r is RankedItem => !!r),
+        }
+      : null;
+
+  function itemRow(a: (typeof rows)[number], inGroup = false) {
+    return (
+      <tr
+        key={a.key}
+        onClick={() => setOpenKey(a.key)}
+        title="Show yearly sales and details"
+        className={`cursor-pointer hover:bg-violet-50 ${openKey === a.key ? "bg-violet-50" : ""}`}
+      >
+        <td className={`max-w-80 py-2 pr-3 ${inGroup ? "pl-10" : "pl-3"}`}>
+          <div className="truncate text-zinc-900" title={a.name}>{a.name}</div>
+          <div className="font-mono text-xs text-zinc-400">{a.code}</div>
+        </td>
+        <td className="max-w-48 truncate px-3 py-2 text-zinc-600" title={a.vendor}>{a.vendor}</td>
+        <td className={`px-3 py-2 text-right tabular-nums ${a.stockQty < 0 ? "text-red-600" : ""}`}>{money(a.stockQty)}</td>
+        <td className="px-3 py-2 text-right tabular-nums">{money(a.stockValue)}</td>
+        <td className="px-3 py-2 text-right tabular-nums">{money(a.monthlySales)}</td>
+        <td className="px-3 py-2 text-right tabular-nums">{weeks(a.spotCover)}</td>
+        <td className="px-3 py-2 text-right font-semibold tabular-nums">{weeks(a.forwardCover)}</td>
+        <td className="px-3 py-2">
+          <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[a.status]}`}>{a.status}</span>
+        </td>
+      </tr>
+    );
+  }
 
   function toggleStatus(s: Status, only = false) {
     setLimit(PAGE_SIZE);
@@ -326,7 +382,10 @@ export default function Dashboard() {
                   <option>All</option>
                   {vendors.map((v) => <option key={v}>{v}</option>)}
                 </select>
-                <span className="text-sm text-zinc-500">{rows.length.toLocaleString()} items</span>
+                <span className="text-sm text-zinc-500">
+                  {rows.length.toLocaleString()} items
+                  {groupCount > 0 && ` · ${groupCount} ${groupCount === 1 ? "collection" : "collections"}`}
+                </span>
                 <button onClick={exportCsv} className="ml-auto rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100">
                   Export CSV
                 </button>
@@ -346,34 +405,51 @@ export default function Dashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
-                    {rows.slice(0, limit).map((a) => (
-                      <tr
-                        key={a.key}
-                        onClick={() => setOpenKey(a.key)}
-                        title="Show yearly sales and details"
-                        className={`cursor-pointer hover:bg-violet-50 ${openKey === a.key ? "bg-violet-50" : ""}`}
-                      >
-                        <td className="max-w-80 px-3 py-2">
-                          <div className="truncate text-zinc-900" title={a.name}>{a.name}</div>
-                          <div className="font-mono text-xs text-zinc-400">{a.code}</div>
-                        </td>
-                        <td className="max-w-48 truncate px-3 py-2 text-zinc-600" title={a.vendor}>{a.vendor}</td>
-                        <td className={`px-3 py-2 text-right tabular-nums ${a.stockQty < 0 ? "text-red-600" : ""}`}>{money(a.stockQty)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{money(a.stockValue)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{money(a.monthlySales)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{weeks(a.spotCover)}</td>
-                        <td className="px-3 py-2 text-right font-semibold tabular-nums">{weeks(a.forwardCover)}</td>
-                        <td className="px-3 py-2">
-                          <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[a.status]}`}>{a.status}</span>
-                        </td>
-                      </tr>
-                    ))}
+                    {rows.length > 0 && <TotalRow t={listTotal} />}
+                    {tableRows.slice(0, limit).map((row) => {
+                      if (row.kind === "item") return itemRow(row.item);
+                      const t = sumRows(row.members, mtdDays);
+                      const open = expanded.has(row.key);
+                      const worst = row.members.reduce((w, m) => (STATUS_ORDER.indexOf(m.status) < STATUS_ORDER.indexOf(w) ? m.status : w), row.members[0].status);
+                      return (
+                        <Fragment key={row.key}>
+                          <tr
+                            onClick={() => setOpenGroupKey(row.key)}
+                            title="Show the collection's yearly sales and details"
+                            className={`cursor-pointer bg-zinc-50/60 hover:bg-violet-50 ${openGroupKey === row.key ? "bg-violet-50" : ""}`}
+                          >
+                            <td className="max-w-80 px-3 py-2">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); toggleExpanded(row.key); }}
+                                  aria-label={open ? "Hide the SKUs" : "Show the SKUs"}
+                                  title={open ? "Hide the SKUs" : "Show the SKUs"}
+                                  className="rounded px-1.5 py-0.5 text-base leading-none text-violet-700 hover:bg-violet-100"
+                                >
+                                  {open ? "▾" : "▸"}
+                                </button>
+                                <div className="min-w-0">
+                                  <div className="truncate font-semibold text-zinc-900" title={row.name}>{row.name}</div>
+                                  <div className="text-xs text-violet-700">Collection · {row.members.length} SKUs</div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="max-w-48 truncate px-3 py-2 text-zinc-600" title={row.vendor}>{row.vendor}</td>
+                            <SummedCells t={t} bold />
+                            <td className="px-3 py-2">
+                              <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[worst]}`} title="The most urgent status among its SKUs">{worst}</span>
+                            </td>
+                          </tr>
+                          {open && row.members.map((a) => itemRow(a, true))}
+                        </Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
-              {rows.length > limit && (
+              {tableRows.length > limit && (
                 <button onClick={() => setLimit((l) => l + PAGE_SIZE)} className="w-full border-t border-zinc-200 py-2 text-sm text-violet-700 hover:bg-zinc-50">
-                  Show more ({rows.length - limit} left)
+                  Show more ({tableRows.length - limit} rows left)
                 </button>
               )}
               {rows.length === 0 && (
@@ -420,6 +496,16 @@ export default function Dashboard() {
         </>
       )}
       {openItem && dataDate && <ItemPanel r={openItem} dataDate={dataDate} onClose={closeItem} />}
+      {openGroup && dataDate && (
+        <GroupPanel
+          name={openGroup.name}
+          vendor={openGroup.vendor}
+          members={openGroup.ranked}
+          dataDate={dataDate}
+          onClose={closeGroup}
+          onOpenItem={openItemFromGroup}
+        />
+      )}
     </main>
   );
 }
@@ -455,5 +541,31 @@ function Tile(props: {
       <div className={`mt-1 text-2xl font-bold tabular-nums ${tone}`}>{props.value}</div>
       <div className="mt-1 text-xs text-zinc-500">{props.sub}</div>
     </Comp>
+  );
+}
+
+/** Stock qty, stock value, sales cost / month and both covers, added up. */
+function SummedCells({ t, bold = false }: { t: Summed; bold?: boolean }) {
+  return (
+    <>
+      <td className={`px-3 py-2 text-right tabular-nums ${t.stockQty < 0 ? "text-red-600" : ""} ${bold ? "font-semibold" : ""}`}>{money(t.stockQty)}</td>
+      <td className={`px-3 py-2 text-right tabular-nums ${bold ? "font-semibold" : ""}`}>{money(t.stockValue)}</td>
+      <td className={`px-3 py-2 text-right tabular-nums ${bold ? "font-semibold" : ""}`}>{money(t.monthlySales)}</td>
+      <td className="px-3 py-2 text-right tabular-nums">{weeks(t.spotCover)}</td>
+      <td className="px-3 py-2 text-right font-semibold tabular-nums">{weeks(t.forwardCover)}</td>
+    </>
+  );
+}
+
+/** First row of the table: everything the filters show, added up. */
+function TotalRow({ t }: { t: Summed }) {
+  return (
+    <tr className="bg-violet-50 text-zinc-900">
+      <td className="px-3 py-2 font-semibold" colSpan={2}>
+        Total · {t.count.toLocaleString()} items
+      </td>
+      <SummedCells t={t} bold />
+      <td className="px-3 py-2" />
+    </tr>
   );
 }
