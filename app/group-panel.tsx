@@ -135,7 +135,7 @@ export default function GroupPanel({
                     <ActionBadge r={r} />
                   </div>
                   <div className="truncate text-zinc-800" title={r.item.name}>
-                    {variantOf(r.item.name, name)}
+                    {r.item.name}
                   </div>
                   <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-zinc-500">
                     <span>Stock {num(r.item.stockQty)}</span>
@@ -153,8 +153,3 @@ export default function GroupPanel({
   );
 }
 
-/** What makes this SKU different from the rest of the collection, e.g. "(W) #AB123". */
-function variantOf(itemName: string, groupName: string) {
-  const rest = itemName.toLowerCase().startsWith(groupName.toLowerCase()) ? itemName.slice(groupName.length).trim() : "";
-  return rest || itemName;
-}

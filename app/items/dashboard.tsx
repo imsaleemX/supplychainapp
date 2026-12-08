@@ -15,7 +15,7 @@ import {
 import { isoToDate, leadTimeFor, resolveDataDate } from "@/lib/settings";
 import { clearUpload, isBuiltInData, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
 import { openOrdersFor, rankItems, rowKeys, summariseVendors, type RankedItem } from "@/lib/vendors";
-import { groupRows, sumRows, type Summed } from "@/lib/groups";
+import { findCollections, groupRows, sumRows, type Summed } from "@/lib/groups";
 import GroupPanel from "../group-panel";
 import ItemPanel from "../item-panel";
 
@@ -195,7 +195,10 @@ export default function Dashboard() {
   }, [analysed, statuses, vendor, search, sort]);
 
   // Items of one collection are shown as one row; the totals row adds up everything listed.
-  const tableRows = useMemo(() => groupRows(rows), [rows]);
+  // Each item's collection (product line) is worked out from all items, so it
+  // does not change when the filters change.
+  const collectionOf = useMemo(() => findCollections(analysed), [analysed]);
+  const tableRows = useMemo(() => groupRows(rows, collectionOf), [rows, collectionOf]);
   const groupCount = tableRows.filter((r) => r.kind === "group").length;
   const listTotal = useMemo(() => sumRows(rows, mtdDays), [rows, mtdDays]);
   const openGroupRow = tableRows.find((r) => r.kind === "group" && r.key === openGroupKey);

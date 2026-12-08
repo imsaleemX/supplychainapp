@@ -1,22 +1,92 @@
-// Collections: SKUs of one design that differ only in colour, letter or style
-// code. The Excel has no collection column, so groups are worked out from the
-// item name (owner's choice): drop the style code after " #" and a variant in
-// brackets at the end, then items of the same vendor whose names now match are
-// one group. Pure functions only, so they can be tested.
+// Collections (product lines): SKUs that belong to one line, such as all the
+// necklaces, rings and earrings of one design family. The Excel has no
+// collection column, so the line is read from the item name (owner's choice):
+//
+// 1. Look only at the words before the style code (" #…").
+// 2. Skip the words in front that are not a line name, for this vendor:
+//    - words with a digit or no letters ("925", "2-26", "-"),
+//    - the vendor's brand word (the first word of at least half its items),
+//      and its sub-brands written as "Brand-Something",
+//    - category words: a word followed by 3 or more different words across
+//      the vendor's items (e.g. "Jewellery Ring", "Jewellery Necklace", …).
+// 3. The first word left is the line name; a short word (3 letters or less,
+//    like "The" or "La") takes the next word with it.
+//
+// Items of the same vendor with the same line name are one collection.
+// Pure functions only, so they can be tested.
 
-/** The collection name of an item: its name without the style code and the trailing variant. */
-export function groupBaseName(name: string): string {
-  return name
+type Named = { vendor: string; name: string };
+
+const wordsOf = (name: string) =>
+  name
     .replace(/ /g, " ")
-    .replace(/\s#.*$/, "") // "… Necklace (W) #ABC123" → "… Necklace (W)"
-    .replace(/\s*\([^()]*\)\s*$/, "") // "… Pendant (A)" → "… Pendant"
-    .replace(/\s+/g, " ")
-    .trim();
-}
+    .replace(/\s#.*$/, "")
+    .split(/\s+/)
+    .filter(Boolean);
 
-/** Items with the same key belong to the same collection. */
-export function groupKey(item: { vendor: string; name: string }): string {
-  return `${item.vendor}|${groupBaseName(item.name).toLowerCase()}`;
+/** Words that can never be a line name: sizes, codes, seasons and punctuation. */
+const notAName = (w: string) => /\d/.test(w) || !/\p{L}/u.test(w);
+
+/** Most different words that may follow a line name before it counts as a category word. */
+const CATEGORY_FOLLOWERS = 3;
+
+export type Collection = { key: string; name: string };
+
+/**
+ * Works out every item's collection from the whole item list (the brand and
+ * category words are found per vendor). Returns a lookup by vendor and name.
+ */
+export function findCollections(items: Named[]): (item: Named) => Collection {
+  const byVendor = new Map<string, string[][]>();
+  for (const it of items) {
+    const list = byVendor.get(it.vendor) ?? [];
+    list.push(wordsOf(it.name));
+    byVendor.set(it.vendor, list);
+  }
+
+  const skipWords = new Map<string, Set<string>>();
+  for (const [vendor, names] of byVendor) {
+    const followers = new Map<string, Set<string>>();
+    const firstWord = new Map<string, number>();
+    for (const words of names) {
+      const lower = words.map((w) => w.toLowerCase());
+      if (lower[0]) firstWord.set(lower[0], (firstWord.get(lower[0]) ?? 0) + 1);
+      for (let i = 0; i < lower.length - 1; i++) {
+        const set = followers.get(lower[i]) ?? new Set<string>();
+        set.add(lower[i + 1]);
+        followers.set(lower[i], set);
+      }
+    }
+    const skip = new Set<string>();
+    for (const [w, set] of followers) if (set.size >= CATEGORY_FOLLOWERS) skip.add(w);
+    if (names.length >= 2) for (const [w, n] of firstWord) if (n * 2 >= names.length) skip.add(w);
+    // A sub-brand written as "Brand-Something" is a brand word too.
+    for (const w of firstWord.keys()) {
+      const head = w.split("-")[0];
+      if (head !== w && skip.has(head)) skip.add(w);
+    }
+    skipWords.set(vendor, skip);
+  }
+
+  const cache = new Map<string, Collection>();
+  return (item) => {
+    const id = `${item.vendor}|${item.name}`;
+    const hit = cache.get(id);
+    if (hit) return hit;
+    const skip = skipWords.get(item.vendor) ?? new Set<string>();
+    const words = wordsOf(item.name);
+    let i = 0;
+    while (i < words.length && (notAName(words[i]) || skip.has(words[i].toLowerCase()))) i++;
+    let name: string;
+    if (i >= words.length) name = words.filter((w) => !notAName(w)).join(" ") || item.name.trim();
+    else {
+      name = words[i];
+      if (name.length <= 3 && words[i + 1] && !notAName(words[i + 1])) name += ` ${words[i + 1]}`;
+    }
+    const c = { key: `${item.vendor}|${name.toLowerCase()}`, name };
+    cache.set(id, c);
+    return c;
+  };
 }
 
 export type Row<T> =
@@ -28,10 +98,10 @@ export type Row<T> =
  * row, placed where its first member was. A collection with only one item in
  * the list stays a plain item row.
  */
-export function groupRows<T extends { vendor: string; name: string }>(list: T[]): Row<T>[] {
+export function groupRows<T extends Named>(list: T[], collectionOf: (item: T) => Collection): Row<T>[] {
   const byKey = new Map<string, T[]>();
   for (const item of list) {
-    const k = groupKey(item);
+    const k = collectionOf(item).key;
     const members = byKey.get(k);
     if (members) members.push(item);
     else byKey.set(k, [item]);
@@ -39,12 +109,12 @@ export function groupRows<T extends { vendor: string; name: string }>(list: T[])
   const rows: Row<T>[] = [];
   const placed = new Set<string>();
   for (const item of list) {
-    const k = groupKey(item);
-    const members = byKey.get(k)!;
+    const c = collectionOf(item);
+    const members = byKey.get(c.key)!;
     if (members.length < 2) rows.push({ kind: "item", item });
-    else if (!placed.has(k)) {
-      placed.add(k);
-      rows.push({ kind: "group", key: k, name: groupBaseName(item.name) || item.name, vendor: item.vendor, members });
+    else if (!placed.has(c.key)) {
+      placed.add(c.key);
+      rows.push({ kind: "group", key: c.key, name: c.name, vendor: item.vendor, members });
     }
   }
   return rows;
