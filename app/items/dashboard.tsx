@@ -135,7 +135,8 @@ export default function Dashboard() {
     const q = search.trim().toLowerCase();
     const list = analysed.filter(
       (a) =>
-        statuses.includes(a.status) &&
+        // No status chip turned on means no status filter (show every status).
+        (statuses.length === 0 || statuses.includes(a.status)) &&
         (vendor === "All" || a.vendor === vendor) &&
         (!q || a.name.toLowerCase().includes(q) || a.code.includes(q)),
     );
@@ -292,7 +293,12 @@ export default function Dashboard() {
                 />
                 <select
                   value={vendor}
-                  onChange={(e) => { setVendor(e.target.value); setLimit(PAGE_SIZE); }}
+                  onChange={(e) => {
+                    setVendor(e.target.value);
+                    // Picking a vendor shows all of its items; the status chips can then narrow it down.
+                    if (e.target.value !== "All") setStatuses([...STATUS_ORDER]);
+                    setLimit(PAGE_SIZE);
+                  }}
                   className="max-w-64 rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
                 >
                   <option>All</option>
@@ -343,7 +349,16 @@ export default function Dashboard() {
                   Show more ({rows.length - limit} left)
                 </button>
               )}
-              {rows.length === 0 && <p className="p-6 text-center text-sm text-zinc-500">No items match these filters.</p>}
+              {rows.length === 0 && (
+                <div className="p-6 text-center text-sm text-zinc-500">
+                  <p>No items match these filters.</p>
+                  {statuses.length < STATUS_ORDER.length && (
+                    <button onClick={() => setStatuses([...STATUS_ORDER])} className="mt-2 text-violet-700 hover:underline">
+                      Show all statuses
+                    </button>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* Vendor summary */}
