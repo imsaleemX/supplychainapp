@@ -25,6 +25,10 @@ export type AppSettings = {
   vendorCountry: Record<string, Country>;
   safetyWeeks: number;
   orderCoverWeeks: number;
+  /** Weeks of planned sales the open-to-buy covers (default 26). */
+  otbWeeks: number;
+  /** Markdown on excess stock, in percent (default 10). */
+  markdownPct: number;
   /** "Data as of" date as YYYY-MM-DD, or null to use the upload date. */
   dataDate: string | null;
 };
@@ -34,6 +38,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   vendorCountry: {},
   safetyWeeks: DEFAULT_PLAN_SETTINGS.safetyWeeks,
   orderCoverWeeks: DEFAULT_PLAN_SETTINGS.orderCoverWeeks,
+  otbWeeks: 26,
+  markdownPct: 10,
   dataDate: null,
 };
 
@@ -59,6 +65,9 @@ export function parseSettings(raw: unknown): AppSettings {
     vendorCountry,
     safetyWeeks: weeksOr(r.safetyWeeks, DEFAULT_APP_SETTINGS.safetyWeeks),
     orderCoverWeeks: weeksOr(r.orderCoverWeeks, DEFAULT_APP_SETTINGS.orderCoverWeeks),
+    otbWeeks: weeksOr(r.otbWeeks, DEFAULT_APP_SETTINGS.otbWeeks),
+    markdownPct:
+      typeof r.markdownPct === "number" && r.markdownPct >= 0 && r.markdownPct <= 90 ? r.markdownPct : DEFAULT_APP_SETTINGS.markdownPct,
     dataDate: isIsoDate(r.dataDate) ? r.dataDate : null,
   };
 }

@@ -9,6 +9,7 @@ import { nextSort, sortByNumber, sortByText, type SortDir } from "@/lib/sort";
 import { useData, useOrders, useSettings } from "@/lib/store";
 import { openOrdersFor, rankItems, summariseVendors, type RankedItem } from "@/lib/vendors";
 import ItemPanel, { ActionBadge } from "../item-panel";
+import { OtbCells, OtbHeaders } from "../otb-cells";
 import { ITEM_SORT_VALUE, percent, SortHeader, type ItemSortKey } from "../sort-header";
 
 const PAGE_SIZE = 100;
@@ -24,8 +25,12 @@ const BANDS: { key: Band; label: string; hint: string }[] = [
 /** Item table columns: the number columns, plus Vendor (sorted A→Z). */
 type RowSortKey = ItemSortKey | "vendor";
 /** Vendor summary columns. */
-type VendorSortKey = "vendor" | "items" | "sold" | "stock" | "sellThrough" | "high" | "medium" | "low";
-const VENDOR_SORT_VALUE: Record<Exclude<VendorSortKey, "vendor">, (v: VendorSellThrough) => number | null> = {
+type VendorSortKey = "vendor" | "items" | "sold" | "stock" | "sellThrough" | "high" | "medium" | "low" | "otbCost" | "markdown";
+/** A vendor's sell-through plus its open-to-buy at cost and units to mark down. */
+type VendorRow = VendorSellThrough & { otbCost: number; markdownQty: number };
+const VENDOR_SORT_VALUE: Record<Exclude<VendorSortKey, "vendor">, (v: VendorRow) => number | null> = {
+  otbCost: (v) => v.otbCost,
+  markdown: (v) => v.markdownQty,
   items: (v) => v.items,
   sold: (v) => v.sold,
   stock: (v) => v.stock,
@@ -75,12 +80,23 @@ export default function SellThroughView() {
 
   // Vendor-wise summary, sorted by the chosen column (search filters vendor names).
   const vendorRows = useMemo(() => {
-    const rows = vendorSellThrough(all.map((r) => r.item)).filter(
+    const otb = new Map<string, { otbCost: number; markdownQty: number }>();
+    for (const r of all) {
+      const o = otb.get(r.item.vendor) ?? { otbCost: 0, markdownQty: 0 };
+      if (r.otb.qty > 0) o.otbCost += r.otb.cost; // only items that still need buying
+      o.markdownQty += r.otb.markdownQty;
+      otb.set(r.item.vendor, o);
+    }
+    const rows: VendorRow[] = vendorSellThrough(all.map((r) => r.item)).map((v) => ({
+      ...v,
+      ...(otb.get(v.vendor) ?? { otbCost: 0, markdownQty: 0 }),
+    }));
+    const shown = rows.filter(
       (v) => view !== "vendors" || !search.trim() || v.vendor.toLowerCase().includes(search.trim().toLowerCase()),
     );
     return vendorSort.key === "vendor"
-      ? sortByText(rows, (v) => v.vendor, vendorSort.dir)
-      : sortByNumber(rows, VENDOR_SORT_VALUE[vendorSort.key], vendorSort.dir);
+      ? sortByText(shown, (v) => v.vendor, vendorSort.dir)
+      : sortByNumber(shown, VENDOR_SORT_VALUE[vendorSort.key], vendorSort.dir);
   }, [all, vendorSort, view, search]);
 
   const q = search.trim().toLowerCase();
@@ -222,6 +238,7 @@ export default function SellThroughView() {
                     <SortHeader label="Stock" sortKey="stock" sort={sort} onSort={onSort} />
                     <SortHeader label="Sell-through" sortKey="sellThrough" sort={sort} onSort={onSort} align="left" />
                     <SortHeader label="Units / week" sortKey="weekly" sort={sort} onSort={onSort} />
+                    <OtbHeaders sort={sort} onSort={onSort} />
                     <th className="px-3 py-2 font-medium">Action</th>
                   </tr>
                 </thead>
@@ -258,6 +275,7 @@ export default function SellThroughView() {
                           </div>
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums">{r.plan.weeklyDemand ? r.plan.weeklyDemand.toFixed(1) : "–"}</td>
+                        <OtbCells r={r} otbWeeks={settings.otbWeeks} markdownPct={settings.markdownPct} />
                         <td className="px-3 py-2">
                           <ActionBadge r={r} />
                         </td>
@@ -305,7 +323,7 @@ function VendorSummary({
   selected,
   onPick,
 }: {
-  rows: VendorSellThrough[];
+  rows: VendorRow[];
   sort: { key: VendorSortKey; dir: SortDir };
   onSort: (key: VendorSortKey) => void;
   selected: string;
@@ -324,6 +342,8 @@ function VendorSummary({
             <SortHeader label="High" sortKey="high" sort={sort} onSort={onSort} />
             <SortHeader label="Medium" sortKey="medium" sort={sort} onSort={onSort} />
             <SortHeader label="Low" sortKey="low" sort={sort} onSort={onSort} />
+            <SortHeader label="OTB at cost" sortKey="otbCost" sort={sort} onSort={onSort} />
+            <SortHeader label="Markdown qty" sortKey="markdown" sort={sort} onSort={onSort} />
           </tr>
         </thead>
         <tbody className="divide-y divide-zinc-100">
@@ -352,6 +372,12 @@ function VendorSummary({
               <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{num(v.high)}</td>
               <td className="px-3 py-2 text-right tabular-nums text-amber-700">{num(v.medium)}</td>
               <td className="px-3 py-2 text-right tabular-nums text-red-700">{num(v.low)}</td>
+              <td className="px-3 py-2 text-right tabular-nums text-violet-700">
+                {v.otbCost.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 })}
+              </td>
+              <td className={`px-3 py-2 text-right tabular-nums ${v.markdownQty ? "text-sky-700" : "text-zinc-300"}`}>
+                {v.markdownQty ? num(v.markdownQty) : "–"}
+              </td>
             </tr>
           ))}
         </tbody>

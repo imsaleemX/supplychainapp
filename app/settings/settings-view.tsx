@@ -93,6 +93,18 @@ export default function SettingsView() {
               value={settings.orderCoverWeeks}
               onChange={(v) => updateSettings((s) => ({ ...s, orderCoverWeeks: weeksInput(v) }))}
             />
+            <NumberField
+              label="OTB weeks"
+              hint="Weeks of planned sales the open-to-buy covers"
+              value={settings.otbWeeks}
+              onChange={(v) => updateSettings((s) => ({ ...s, otbWeeks: weeksInput(v) }))}
+            />
+            <NumberField
+              label="Markdown %"
+              hint="Markdown on excess stock (0–90)"
+              value={settings.markdownPct}
+              onChange={(v) => updateSettings((s) => ({ ...s, markdownPct: Math.min(90, weeksInput(v)) }))}
+            />
             <label className="block">
               <span className="font-medium text-zinc-800">Data as of</span>
               <input

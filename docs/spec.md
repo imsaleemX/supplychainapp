@@ -118,6 +118,14 @@ All of these are editable in **Settings**.
   - An open order only helps from its ETA. Weeks without stock before it arrives still count, because ordering again can't save them.
 - **Sales at risk** = weeks out of stock × weekly demand × average selling price (Sales'26 ÷ Qty'26).
 
+**Open to buy (OTB) and markdown** (owner's choice, 8 Dec 2026)
+- **OTB qty** = planned sales for the next 26 weeks + closing stock (safety weeks of sales) − stock − on order. It can be negative: more is in stock or on order than will be needed.
+- **OTB at cost** = OTB qty × unit cost. Totals (per vendor and overall) add up only the items that still need buying (OTB > 0).
+- **Markdown qty** = the excess when OTB is negative, but only units in stock (not still on order). The 10% markdown gives away markdown qty × average selling price × 10%.
+- The OTB weeks (26) and markdown % (10) are editable in Settings.
+
+**Sell-through** = units sold in 2026 ÷ (units sold in 2026 + units in stock); negative stock counts as 0. High 70%+, medium 30–70%, low under 30%. A vendor's sell-through is its total sold ÷ (total sold + total stock).
+
 **Fast sellers (★)**
 - The top 20% of the vendor's items by weekly demand, among items that sold in the last 90 days.
 

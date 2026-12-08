@@ -192,3 +192,17 @@ test("items with no stock and no sales are hidden, without shifting other row ke
   const keys = rowKeys(list);
   assert.deepEqual(v.items.map((x) => x.key), [keys[2], keys[3]]);
 });
+
+test("open to buy and markdown add up across items, and their lists match the totals", () => {
+  const list: Item[] = [
+    item("V", 10, 50), // needs 360, has 50 → OTB +310
+    item("V", 10, 500), // has 140 too many → markdown 140
+    item("V", 0, 80, { salesCost90: 0 }), // nothing sells → markdown 80
+  ];
+  const { vendors: vs, totals: t } = summariseVendors(list, DEFAULT_APP_SETTINGS, DATE);
+  assert.equal(t.otbCost, 310 * 5); // only items that still need buying
+  assert.equal(t.markdownQty, 140 + 80);
+  const all = vs.flatMap((v) => rankItems(v.items, 13));
+  assert.equal(listFor("otb", all).length, 1);
+  assert.deepEqual(listFor("markdown", all).map((r) => r.otb.markdownQty), [140, 80]);
+});

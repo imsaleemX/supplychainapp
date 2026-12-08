@@ -5,7 +5,7 @@ import type { SortDir } from "@/lib/sort";
 import type { RankedItem } from "@/lib/vendors";
 
 /** Number columns the item tables can be sorted by (owner's request: high to low). */
-export type ItemSortKey = "weekly" | "stock" | "cover" | "sellThrough" | "risk" | "value" | "sold";
+export type ItemSortKey = "weekly" | "stock" | "cover" | "sellThrough" | "risk" | "value" | "sold" | "otbQty" | "otbCost" | "markdown";
 
 export const ITEM_SORT_VALUE: Record<ItemSortKey, (r: RankedItem) => number | null> = {
   weekly: (r) => (r.plan.weeklyDemand > 0 ? r.plan.weeklyDemand : null),
@@ -15,6 +15,9 @@ export const ITEM_SORT_VALUE: Record<ItemSortKey, (r: RankedItem) => number | nu
   risk: (r) => r.plan.salesAtRisk,
   value: (r) => r.plan.suggestedValue,
   sold: (r) => r.item.qty26,
+  otbQty: (r) => r.otb.qty,
+  otbCost: (r) => r.otb.cost,
+  markdown: (r) => r.otb.markdownQty,
 };
 
 export type ItemSort = { key: ItemSortKey; dir: SortDir } | null;
