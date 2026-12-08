@@ -12,10 +12,11 @@ import {
   type VendorSummary,
 } from "@/lib/vendors";
 import { prefillLines } from "@/lib/orders";
-import { setDraft, todayIso, useDrafts } from "@/lib/store";
+import { setDraft, todayIso, useDrafts, useSettings } from "@/lib/store";
 import { sellThrough } from "@/lib/cover";
 import { nextSort, sortByNumber } from "@/lib/sort";
 import ItemPanel, { ActionBadge, OnOrderBadge } from "./item-panel";
+import { OtbCells, OtbHeaders } from "./otb-cells";
 import { ITEM_SORT_VALUE, percent, SortHeader, type ItemSort, type ItemSortKey } from "./sort-header";
 import OrderDraft from "./order-draft";
 
@@ -52,6 +53,7 @@ export default function VendorPage({
   // A chip filter, or one of the header numbers that was clicked (e.g. "Out of stock").
   const [filter, setFilter] = useState<Filter | ListView>("all");
   const draftCount = Object.keys(useDrafts()[v.name] ?? {}).length;
+  const settings = useSettings();
   // Date the draft order screen was opened (YYYY-MM-DD); null = closed.
   const [orderToday, setOrderToday] = useState<string | null>(null);
   const closeOrder = useCallback(() => setOrderToday(null), []);
@@ -169,6 +171,7 @@ export default function VendorPage({
               <SortHeader label="Stock" sortKey="stock" sort={sort} onSort={onSort} />
               <SortHeader label="Cover (wks)" sortKey="cover" sort={sort} onSort={onSort} />
               <SortHeader label="Sell-through" sortKey="sellThrough" sort={sort} onSort={onSort} />
+              <OtbHeaders sort={sort} onSort={onSort} />
               <th className="px-3 py-2 font-medium">Action</th>
             </tr>
           </thead>
@@ -209,6 +212,7 @@ export default function VendorPage({
                 <td className="px-3 py-2 text-right tabular-nums" title={`${Math.round(r.item.qty26)} sold in 2026 ÷ (${Math.round(r.item.qty26)} + ${Math.max(0, Math.round(r.item.stockQty))} in stock)`}>
                   {percent(sellThrough(r.item))}
                 </td>
+                <OtbCells r={r} otbWeeks={settings.otbWeeks} markdownPct={settings.markdownPct} />
                 <td className="px-3 py-2">
                   <ActionBadge r={r} />
                 </td>

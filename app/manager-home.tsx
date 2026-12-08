@@ -182,11 +182,25 @@ export default function ManagerHome() {
       {summary && (
         <>
           {/* KPI tiles */}
-          <section className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             <Tile label="Sales at risk" value={compact(summary.totals.salesAtRisk)} sub="lost while out of stock, even if we order today" tone="text-red-700" onClick={() => openView("sales-at-risk")} />
             <Tile label="Out of stock" value={summary.totals.outOfStock.toLocaleString()} sub="items with no stock that are still selling" tone="text-red-700" onClick={() => openView("out-of-stock")} />
             <Tile label="Order now" value={summary.totals.orderNow.toLocaleString()} sub="items past their last order date" tone="text-amber-700" onClick={() => openView("order-now")} />
             <Tile label="Suggested order value" value={compact(summary.totals.orderValue)} sub="at cost, for the Order now items" onClick={() => openView("order-value")} />
+            <Tile
+              label="Open to buy"
+              value={compact(summary.totals.otbCost)}
+              sub={`at cost, next ${settings.otbWeeks} wks of sales + ${settings.safetyWeeks} wks stock`}
+              tone="text-violet-700"
+              onClick={() => openView("otb")}
+            />
+            <Tile
+              label={`${settings.markdownPct}% markdown`}
+              value={`${Math.round(summary.totals.markdownQty).toLocaleString("en-US")} units`}
+              sub={`excess stock to clear · markdown ${compact(summary.totals.markdownCost)}`}
+              tone="text-sky-700"
+              onClick={() => openView("markdown")}
+            />
           </section>
 
           <div className="mt-6 grid gap-6 md:grid-cols-[320px_1fr]">

@@ -151,6 +151,7 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
         </dl>
 
         <OrderSuggestion r={r} />
+        <OpenToBuy r={r} />
       </aside>
     </>
   );
@@ -241,6 +242,36 @@ function OrderSuggestion({ r }: { r: RankedItem }) {
           </button>
         </div>
       )}
+    </section>
+  );
+}
+
+/** Open to buy for the OTB period and the markdown on excess stock (owner's rules). */
+function OpenToBuy({ r }: { r: RankedItem }) {
+  const settings = useSettings();
+  const o = r.otb;
+  const signed = (n: number) => (n < 0 ? `−${num(-n)}` : num(n));
+  return (
+    <section className="mt-4 rounded-lg border border-zinc-200 p-4">
+      <h3 className="text-sm font-semibold text-zinc-900">Open to buy (next {settings.otbWeeks} weeks)</h3>
+      <dl className="mt-2 grid grid-cols-3 gap-3 text-sm">
+        <Fact label="OTB qty" value={`${signed(o.qty)} units`} />
+        <Fact label="OTB at cost" value={o.cost < 0 ? `−${compact(-o.cost)}` : compact(o.cost)} />
+        <Fact
+          label={`${settings.markdownPct}% markdown`}
+          value={o.markdownQty > 0 ? `${num(o.markdownQty)} units` : "none"}
+          hint={o.markdownQty > 0 ? `gives away ${compact(o.markdownCost)}` : undefined}
+        />
+      </dl>
+      <p className="mt-3 text-xs leading-5 text-zinc-600">
+        <span className="font-semibold text-zinc-700">How: </span>
+        {num(o.plannedSales)} planned sales ({settings.otbWeeks} wks × {r.plan.weeklyDemand.toFixed(1)}/wk) +{" "}
+        {num(o.closingStock)} closing stock ({settings.safetyWeeks} wks) − {num(r.plan.stockQty)} stock −{" "}
+        {num(r.plan.onOrderQty)} on order = {signed(o.qty)}.{" "}
+        {o.qty < 0
+          ? `That is more than will sell; the ${num(o.markdownQty)} excess units in stock are the markdown qty.`
+          : "Still to buy for this period."}
+      </p>
     </section>
   );
 }

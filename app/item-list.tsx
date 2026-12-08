@@ -11,8 +11,16 @@ const PAGE_SIZE = 100;
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
 const compact = (n: number) => n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
+/** The figure each list shows in its last number column, and its total. */
+const METRIC: Record<ListMetric, { label: string; total: string; sortKey: ItemSortKey; value: (r: RankedItem) => number }> = {
+  risk: { label: "Sales at risk", total: "sales at risk", sortKey: "risk", value: (r) => r.plan.salesAtRisk },
+  value: { label: "Order value", total: "order value at cost", sortKey: "value", value: (r) => r.plan.suggestedValue },
+  otb: { label: "OTB at cost", total: "open to buy at cost", sortKey: "otbCost", value: (r) => Math.max(0, r.otb.cost) },
+  markdown: { label: "Markdown qty", total: "units to mark down", sortKey: "markdown", value: (r) => r.otb.markdownQty },
+};
+
 /** Which figure the list shows in its last number column. */
-export type ListMetric = "risk" | "value";
+export type ListMetric = "risk" | "value" | "otb" | "markdown";
 
 /**
  * List of items behind one of the dashboard numbers (e.g. the 66 items out of
@@ -74,7 +82,7 @@ export default function ItemList({
     );
     return sort ? sortByNumber(found, ITEM_SORT_VALUE[sort.key], sort.dir) : found;
   }, [rows, q, sort]);
-  const total = shown.reduce((t, r) => t + (metric === "risk" ? r.plan.salesAtRisk : r.plan.suggestedValue), 0);
+  const total = shown.reduce((t, r) => t + METRIC[metric].value(r), 0);
   const open = openKey === null ? null : (rows.find((r) => r.key === openKey) ?? null);
 
   return (
@@ -121,7 +129,7 @@ export default function ItemList({
             </button>
           )}
           <span className="text-sm text-zinc-600">
-            {num(shown.length)} items · {metric === "risk" ? "sales at risk" : "order value at cost"}{" "}
+            {num(shown.length)} items · {METRIC[metric].total}{" "}
             <span className="font-semibold text-zinc-900">{compact(total)}</span>
           </span>
         </div>
@@ -138,8 +146,8 @@ export default function ItemList({
                 <SortHeader label="Cover (wks)" sortKey="cover" sort={sort} onSort={onSort} />
                 <SortHeader label="Sell-through" sortKey="sellThrough" sort={sort} onSort={onSort} />
                 <SortHeader
-                  label={metric === "risk" ? "Sales at risk" : "Order value"}
-                  sortKey={metric === "risk" ? "risk" : "value"}
+                  label={METRIC[metric].label}
+                  sortKey={METRIC[metric].sortKey}
                   sort={sort}
                   onSort={onSort}
                 />
@@ -182,7 +190,7 @@ export default function ItemList({
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{percent(sellThrough(r.item))}</td>
                   <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                    {compact(metric === "risk" ? r.plan.salesAtRisk : r.plan.suggestedValue)}
+                    {metric === "markdown" ? num(METRIC[metric].value(r)) : compact(METRIC[metric].value(r))}
                   </td>
                   <td className="px-3 py-2">
                     <ActionBadge r={r} />

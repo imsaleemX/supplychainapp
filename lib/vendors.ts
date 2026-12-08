@@ -3,6 +3,7 @@
 
 import { isEmptyItem, plan, type Item, type Plan } from "./cover.ts";
 import { matchOpenOrders, type OnOrder, type Order } from "./orders.ts";
+import { otbFor, type Otb } from "./otb.ts";
 import { isoToDate, leadTimeFor, planSettingsFor, type AppSettings, type Country } from "./settings.ts";
 
 /**
@@ -21,6 +22,8 @@ export type PlannedItem = {
   plan: Plan;
   /** Quantity on open orders and the earliest expected arrival, if any (issue #8). */
   onOrder?: { qty: number; eta: string };
+  /** Open-to-buy and markdown for the OTB period (see lib/otb.ts). */
+  otb: Otb;
 };
 
 export type VendorSummary = {
@@ -37,6 +40,11 @@ export type VendorSummary = {
   salesAtRisk: number;
   /** Suggested order value at cost, for the "Order now" items. */
   orderValue: number;
+  /** Open to buy at cost: the sum over items that still need buying (OTB > 0). */
+  otbCost: number;
+  /** Units to put on markdown (excess stock), and what that markdown gives away. */
+  markdownQty: number;
+  markdownCost: number;
   health: Health;
 };
 
@@ -45,6 +53,9 @@ export type Totals = {
   outOfStock: number;
   orderNow: number;
   orderValue: number;
+  otbCost: number;
+  markdownQty: number;
+  markdownCost: number;
 };
 
 /** Out of stock and still selling: nothing on hand, but there is demand. */
@@ -170,6 +181,9 @@ export function summariseVendors(
         outOfStock: 0,
         salesAtRisk: 0,
         orderValue: 0,
+        otbCost: 0,
+        markdownQty: 0,
+        markdownCost: 0,
         health: "ok",
       };
       byVendor.set(item.vendor, v);
@@ -186,7 +200,13 @@ export function summariseVendors(
         eta: isoToDate(a.eta),
       })),
     );
-    v.items.push(coming ? { key, item, plan: p, onOrder: { qty: coming.qty, eta: coming.eta } } : { key, item, plan: p });
+    const otb = otbFor(item, p, { otbWeeks: settings.otbWeeks, safetyWeeks: settings.safetyWeeks, markdownPct: settings.markdownPct });
+    v.items.push(
+      coming ? { key, item, plan: p, otb, onOrder: { qty: coming.qty, eta: coming.eta } } : { key, item, plan: p, otb },
+    );
+    if (otb.qty > 0) v.otbCost += otb.cost;
+    v.markdownQty += otb.markdownQty;
+    v.markdownCost += otb.markdownCost;
     if (p.action === "Order now") {
       v.urgent++;
       v.orderValue += p.suggestedValue;
@@ -214,8 +234,11 @@ export function summariseVendors(
       outOfStock: t.outOfStock + v.outOfStock,
       orderNow: t.orderNow + v.urgent,
       orderValue: t.orderValue + v.orderValue,
+      otbCost: t.otbCost + v.otbCost,
+      markdownQty: t.markdownQty + v.markdownQty,
+      markdownCost: t.markdownCost + v.markdownCost,
     }),
-    { salesAtRisk: 0, outOfStock: 0, orderNow: 0, orderValue: 0 },
+    { salesAtRisk: 0, outOfStock: 0, orderNow: 0, orderValue: 0, otbCost: 0, markdownQty: 0, markdownCost: 0 },
   );
 
   return { vendors, totals };
@@ -223,9 +246,9 @@ export function summariseVendors(
 
 // ---------- dashboard lists: the items behind each number ----------
 
-export type ListView = "sales-at-risk" | "out-of-stock" | "order-now" | "order-value" | "order-soon";
+export type ListView = "sales-at-risk" | "out-of-stock" | "order-now" | "order-value" | "order-soon" | "otb" | "markdown";
 
-export const LIST_VIEWS: Record<ListView, { title: string; explain: string; metric: "risk" | "value" }> = {
+export const LIST_VIEWS: Record<ListView, { title: string; explain: string; metric: "risk" | "value" | "otb" | "markdown" }> = {
   "sales-at-risk": {
     title: "Sales at risk",
     explain: "Items that will be out of stock before a new order could arrive, biggest loss first.",
@@ -245,6 +268,16 @@ export const LIST_VIEWS: Record<ListView, { title: string; explain: string; metr
     title: "Suggested order value",
     explain: "What to order now, largest order value at cost first.",
     metric: "value",
+  },
+  otb: {
+    title: "Open to buy",
+    explain: "Items that still need buying for the OTB period, largest OTB at cost first.",
+    metric: "otb",
+  },
+  markdown: {
+    title: "Markdown",
+    explain: "Excess stock beyond the OTB period's sales and safety stock: units to mark down, most first.",
+    metric: "markdown",
   },
   "order-soon": {
     title: "Order soon",
@@ -272,6 +305,10 @@ export function listFor(view: ListView, items: RankedItem[]): RankedItem[] {
       return items
         .filter((r) => r.plan.action === "Order now" && r.plan.suggestedValue > 0)
         .sort((a, b) => b.plan.suggestedValue - a.plan.suggestedValue);
+    case "otb":
+      return items.filter((r) => r.otb.qty > 0).sort((a, b) => b.otb.cost - a.otb.cost);
+    case "markdown":
+      return items.filter((r) => r.otb.markdownQty > 0).sort((a, b) => b.otb.markdownQty - a.otb.markdownQty);
     case "order-soon":
       return items
         .filter((r) => r.group === "order-by")
