@@ -4,11 +4,13 @@
 // this store, averages, what can sell, stock split and the store's request.
 // Quantities only: no prices, costs or values.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Fact, SalesChart, shortDate } from "@/app/item-panel";
-import { LOW_COVER_WEEKS, type DemandLine } from "@/lib/store-demand";
+import { LOW_COVER_WEEKS, type ColumnFilters, type DemandLine } from "@/lib/store-demand";
 import { useRequestEditor } from "./request-editor";
 
+/** Chart bar → the table rows of that year (2026 has "so far" and "full year"). */
+const BAR_ROWS = [[0], [1], [2], [3, 4], [5]];
 const num = (n: number) => Math.round(n).toLocaleString();
 const coverText = (n: number | null) => (n === null ? "– (no sales)" : `${n > 999 ? "999+" : n < 10 ? n.toFixed(1) : num(n)} wks`);
 const avg = (n: number) => (n > 0 && n < 10 ? n.toFixed(1) : num(n));
@@ -21,6 +23,7 @@ export default function ItemDetails({
   dataDate,
   windowWeeks,
   onClose,
+  onFilter,
 }: {
   line: DemandLine;
   store: string;
@@ -29,7 +32,11 @@ export default function ItemDetails({
   dataDate: Date;
   windowWeeks: number;
   onClose: () => void;
+  /** Close the panel and filter the table (by vendor, brand or stock). */
+  onFilter: (f: Partial<ColumnFilters> & { brand?: string }) => void;
 }) {
+  // The chart bar being hovered or tapped: its year's rows are highlighted.
+  const [bar, setBar] = useState<number | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLElement>(null);
 
@@ -102,7 +109,13 @@ export default function ItemDetails({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs text-zinc-500">
-              {l.brand} · {l.vendor}
+              <button onClick={() => onFilter({ brand: l.brand })} className="hover:text-violet-700 hover:underline" title={`Show all ${l.brand} items`}>
+                {l.brand}
+              </button>{" "}
+              ·{" "}
+              <button onClick={() => onFilter({ vendors: [l.vendor] })} className="hover:text-violet-700 hover:underline" title={`Show all items from ${l.vendor}`}>
+                {l.vendor}
+              </button>
             </p>
             <h2 className="mt-0.5 text-lg font-semibold text-zinc-900">{l.name}</h2>
             <p className="font-mono text-xs text-zinc-400">{l.code}</p>
@@ -122,6 +135,7 @@ export default function ItemDetails({
             </span>
           </div>
           <SalesChart
+            onPick={setBar}
             years={[
               { year: "2023", value: q23 },
               { year: "2024", value: q24 },
@@ -144,8 +158,11 @@ export default function ItemDetails({
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={r.label} className={`border-t border-zinc-100 ${r.strong ? "font-semibold text-emerald-800" : "text-zinc-700"}`}>
+              {rows.map((r, i) => (
+                <tr
+                  key={r.label}
+                  className={`border-t border-zinc-100 ${r.strong ? "font-semibold text-emerald-800" : "text-zinc-700"} ${bar !== null && BAR_ROWS[bar]?.includes(i) ? "bg-amber-50" : ""}`}
+                >
                   <td className="py-1.5">{r.label}</td>
                   <td className="py-1.5 text-right tabular-nums">{num(r.all)}</td>
                   <td className="py-1.5 text-right tabular-nums">{num(r.all * s)}</td>
@@ -172,7 +189,7 @@ export default function ItemDetails({
             <tbody className="text-zinc-700">
               <Pair label="Per week, 2026" all={l.annual26 / 52} share={s} fmt={avg} />
               <Pair label="Per month, 2026" all={l.annual26 / 12} share={s} fmt={avg} />
-              <Pair label={`Per year, 2023–25 average${pastYears.length < 3 ? ` (${pastYears.length} yr with sales)` : ""}`} all={pastAvg} share={s} fmt={num} />
+              <Pair label={`Per year, 2023–25 average${pastYears.length === 0 ? " (no sales then)" : pastYears.length < 3 ? ` (${pastYears.length} ${pastYears.length === 1 ? "year" : "years"} with sales)` : ""}`} all={pastAvg} share={s} fmt={num} />
               <Pair label="Forecast per week" all={l.weekly} share={s} fmt={avg} />
               <tr className="border-t border-zinc-100 font-semibold text-zinc-900">
                 <td className="py-1.5">Can sell in the next {windowWeeks} weeks</td>
@@ -189,15 +206,45 @@ export default function ItemDetails({
         <section className="mt-6">
           <h3 className="text-sm font-semibold text-zinc-900">Stock</h3>
           <dl className="mt-2 grid grid-cols-3 gap-4 text-sm">
-            <Fact label="Warehouse (est.)" value={l.warehouseStock === null ? "–" : num(l.warehouseStock)} />
-            <Fact label="Stores (est.)" value={l.storesStock === null ? "–" : num(l.storesStock)} />
-            <Fact label="Total" value={num(l.stock)} warn={l.stock <= 0} />
-            <Fact label="Forward cover" value={coverText(l.forwardCover)} hint="stock ÷ 2026 weekly sales" warn={l.forwardCover !== null && l.forwardCover < LOW_COVER_WEEKS} />
+            <Fact
+              label="Warehouse (est.)"
+              value={l.warehouseStock === null ? "–" : num(l.warehouseStock)}
+              explain={<>Total stock {num(l.stock)} × the warehouses&apos; share of all stock in the store list. An estimate until stock per location is in the file.</>}
+            />
+            <Fact
+              label="Stores (est.)"
+              value={l.storesStock === null ? "–" : num(l.storesStock)}
+              explain={<>Total stock {num(l.stock)} minus the warehouse estimate: the stock spread across all stores.</>}
+            />
+            <Fact label="Total" value={num(l.stock)} warn={l.stock <= 0} explain={<>All stock of this item in the file, in every location.</>} />
+            <Fact
+              label="Forward cover"
+              value={coverText(l.forwardCover)}
+              hint="stock ÷ 2026 weekly sales"
+              warn={l.forwardCover !== null && l.forwardCover < LOW_COVER_WEEKS}
+              explain={
+                l.forwardCover === null ? (
+                  <>Nothing sold in 2026, so there is no cover to work out.</>
+                ) : (
+                  <>
+                    {num(l.stock)} in stock ÷ {avg(l.annual26 / 52)} sold a week in 2026 so far = {coverText(l.forwardCover)}.
+                  </>
+                )
+              }
+            />
           </dl>
           <p className="mt-1 text-xs text-zinc-500">
             The file has one stock total per item. It is split by the warehouses&apos; share of all stock in the store list, which is a share
             of stock value, not units, so it is a rough guide. Real figures need the item-by-location export.
           </p>
+          <div className="mt-2 flex flex-wrap gap-2 text-xs">
+            <button onClick={() => onFilter({ stock: "out" })} className="rounded-full border border-zinc-300 px-2.5 py-0.5 hover:border-violet-400 hover:text-violet-700">
+              All items out of stock
+            </button>
+            <button onClick={() => onFilter({ stock: "low" })} className="rounded-full border border-zinc-300 px-2.5 py-0.5 hover:border-violet-400 hover:text-violet-700">
+              All items under {LOW_COVER_WEEKS} weeks cover
+            </button>
+          </div>
         </section>
 
         <section className="mt-6 rounded-lg border border-violet-200 bg-violet-50/50 p-4">

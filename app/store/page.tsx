@@ -6,7 +6,7 @@
 // are highlighted. Quantities only: no costs or values.
 // Requests are kept in this browser until the shared database is turned on.
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { isoToDate, resolveDataDate } from "@/lib/settings";
 import {
   excess,
@@ -60,6 +60,7 @@ export default function StorePage() {
   const [submitError, setSubmitError] = useState(false);
   const [openCode, setOpenCode] = useState<string | null>(null);
   const [filters, setFilters] = useState<ColumnFilters>(NO_FILTERS);
+  const submitRef = useRef<HTMLButtonElement>(null);
   // `requested` is the store's qty per item when "My qty" was clicked: rows
   // keep their place while qtys are typed, until a header is clicked again.
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir; requested: Record<string, number> }>({
@@ -142,6 +143,18 @@ export default function StorePage() {
     setFilters((cur) => ({ ...cur, ...f }));
     setLimit(PAGE);
   };
+  // A tile shows its items in the table; clicking it again shows all items.
+  const pickShow = (v: typeof show) => {
+    setShow((cur) => (cur === v ? "all" : v));
+    setLimit(PAGE);
+  };
+  // Filters from the item panel (vendor, brand, stock): close it and filter.
+  const filterFromPanel = (f: Partial<ColumnFilters> & { brand?: string }) => {
+    const { brand: b, ...rest } = f;
+    if (b !== undefined) setBrand(b);
+    setFilter(rest);
+    setOpenCode(null);
+  };
   const on = filtersOn(filters);
   const anyFilter = on.item || on.vendor || on.stock;
 
@@ -171,7 +184,7 @@ export default function StorePage() {
   const overWithoutNote = lines.filter((l) => excess(requests[l.code]?.qty ?? 0, l.suggested) !== null && !requests[l.code]?.note.trim()).length;
 
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-8 sm:px-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-violet-700">Store manager</p>
@@ -227,25 +240,69 @@ export default function StorePage() {
       ) : (
         <>
           <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Tile label="Suggested for you" value={num(totals.suggested)} sub={`units for the next ${windowWeeks} weeks`} />
-            <Tile label="You asked for" value={num(totals.requested)} sub={`units on ${num(totals.lines)} items`} />
+            <Tile
+              label="Suggested for you"
+              value={num(totals.suggested)}
+              sub={`units for the next ${windowWeeks} weeks`}
+              active={show === "suggested"}
+              hint="Show only items with a suggestion"
+              onClick={() => {
+                pickShow("suggested");
+                setSort({ key: "suggested", dir: "desc", requested: {} });
+              }}
+            />
+            <Tile
+              label="You asked for"
+              value={num(totals.requested)}
+              sub={`units on ${num(totals.lines)} items`}
+              active={show === "requested"}
+              hint="Show only your requests"
+              onClick={() => pickShow("requested")}
+            />
             <Tile
               label="Above suggestion"
               value={num(totals.over)}
               sub={`items · ${num(totals.overUnits)} extra units`}
               tone={totals.over ? "text-red-700" : undefined}
+              active={show === "over"}
+              hint="Show only requests above the suggestion"
+              onClick={() => pickShow("over")}
             />
             <Tile
               label="Status"
               value={mine?.submittedAt ? "Submitted" : totals.lines ? "Draft" : "Not started"}
               sub={mine?.submittedAt ? new Date(mine.submittedAt).toLocaleString() : "saved in this browser as you type"}
               tone={mine?.submittedAt ? "text-emerald-700" : undefined}
+              hint="Go to your requests and the Submit button"
+              onClick={() => {
+                if (totals.lines) {
+                  setShow("requested");
+                  setLimit(PAGE);
+                }
+                submitRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                submitRef.current?.focus({ preventScroll: true });
+              }}
             />
           </section>
 
-          <p className="mt-4 text-xs text-zinc-500">
-            Your sales are estimated: the item&apos;s sales × your store&apos;s share of the brand ({brands.map((b) => `${b} ${(shares[b] * 100).toFixed(1)}%`).join(", ")}). The file has no
-            item-by-store sales yet. Forward cover is the weeks the total stock lasts at 2026&apos;s weekly sales so far (red under {LOW_COVER_WEEKS}
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Your share of each brand">
+            <span className="text-zinc-500">Your share of each brand (click to show only that brand):</span>
+            {brands.map((b) => (
+              <button
+                key={b}
+                onClick={() => {
+                  setBrand(brand === b ? "" : b);
+                  setLimit(PAGE);
+                }}
+                aria-pressed={brand === b}
+                className={`rounded-full border px-2.5 py-0.5 ${brand === b ? "border-violet-600 bg-violet-700 text-white" : "border-zinc-300 bg-white text-zinc-700 hover:border-violet-400"}`}
+              >
+                {b} <span className="font-semibold">{(shares[b] * 100).toFixed(1)}%</span>
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-zinc-500">
+            Your sales are estimated: the item&apos;s sales × your store&apos;s share of the brand. The file has no item-by-store sales yet. Forward cover is the weeks the total stock lasts at 2026&apos;s weekly sales so far (red under {LOW_COVER_WEEKS}{" "}
             weeks). Total stock is the file&apos;s figure; the warehouse and stores split is estimated from the warehouses&apos; share of all
             stock. Click an item for its details. Requests more than {Math.round((OVER_LIMIT - 1) * 100)}% above the
             suggestion are shown in red: add a reason.
@@ -284,6 +341,7 @@ export default function StorePage() {
               </span>
             )}
             <button
+              ref={submitRef}
               onClick={() => {
                 // Every request above the suggestion needs a reason first.
                 if (overWithoutNote > 0 || unlisted.length > 0) {
@@ -378,6 +436,7 @@ export default function StorePage() {
               dataDate={dataDate}
               windowWeeks={windowWeeks}
               onClose={closePanel}
+              onFilter={filterFromPanel}
             />
           )}
         </>
@@ -468,13 +527,39 @@ function SortHeader({
   );
 }
 
-function Tile({ label, value, sub, tone }: { label: string; value: string; sub: string; tone?: string }) {
+function Tile({
+  label,
+  value,
+  sub,
+  tone,
+  active = false,
+  hint,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  sub: string;
+  tone?: string;
+  active?: boolean;
+  hint: string;
+  onClick: () => void;
+}) {
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-4">
-      <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{label}</p>
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      title={active ? "Click again to show all items" : hint}
+      className={`group rounded-lg border bg-white p-4 text-left transition hover:border-violet-400 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-violet-600 ${active ? "border-violet-600 ring-2 ring-violet-200" : "border-zinc-200"}`}
+    >
+      <p className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-zinc-500">
+        {label}
+        <span className={`normal-case tracking-normal text-violet-700 transition ${active ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+          {active ? "Showing ✓" : "Show →"}
+        </span>
+      </p>
       <p className={`mt-1 text-2xl font-bold tabular-nums ${tone ?? "text-zinc-900"}`}>{value}</p>
       <p className="mt-1 text-xs text-zinc-500">{sub}</p>
-    </div>
+    </button>
   );
 }
 

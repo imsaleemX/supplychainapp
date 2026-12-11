@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { covers, yearOnYear } from "@/lib/cover";
 import { lateText, suggest } from "@/lib/explain";
@@ -145,16 +146,62 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
         </section>
 
         <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 text-sm">
-          <Fact label="Stock" value={`${num(item.stockQty)} units`} warn={item.stockQty <= 0} />
+          <Fact
+            label="Stock"
+            value={`${num(item.stockQty)} units`}
+            warn={item.stockQty <= 0}
+            explain={<>Stock in the file on {shortDate(isoToDate(dataDate))}: {num(item.stockQty)} units, {compact(item.stockValue)} at cost.</>}
+          />
           <Fact
             label="On order"
             value={`${num(plan.onOrderQty)} units`}
             hint={r.onOrder ? `ETA ${isoShort(r.onOrder.eta)}` : "no open orders"}
+            explain={
+              <>
+                Confirmed orders not yet marked received{r.onOrder ? `: ${num(r.onOrder.qty)} units, first ETA ${isoShort(r.onOrder.eta)}` : ": none"}. They count as
+                stock that is coming.{" "}
+                <Link href="/orders" className="font-medium text-violet-700 hover:underline">
+                  See open orders →
+                </Link>
+              </>
+            }
           />
-          <Fact label="Units / week" value={plan.weeklyDemand ? plan.weeklyDemand.toFixed(1) : "–"} hint="forecast demand" />
-          <Fact label="Avg selling price" value={plan.avgPrice ? plan.avgPrice.toFixed(2) : "–"} />
-          <Fact label="Spot cover" value={weeks(c.spot)} hint="stock ÷ this month's sales" />
-          <Fact label="Forward cover" value={weeks(c.forward)} hint="stock ÷ last 90 days' sales" />
+          <Fact
+            label="Units / week"
+            value={plan.weeklyDemand ? plan.weeklyDemand.toFixed(1) : "–"}
+            hint="forecast demand"
+            explain={
+              <>
+                2026 so far {num(item.qty26)} units → {num(plan.annualised26)} for the full year × (1 {growth >= 0 ? "+" : "−"} {Math.abs(growth)}%) ={" "}
+                {num(plan.forecast27)} for 2027 ÷ 52 weeks = {plan.weeklyDemand.toFixed(1)} a week.
+              </>
+            }
+          />
+          <Fact
+            label="Avg selling price"
+            value={plan.avgPrice ? plan.avgPrice.toFixed(2) : "–"}
+            explain={
+              item.qty26 > 0 ? (
+                <>
+                  Sales 2026 {compact(item.sales26)} ÷ {num(item.qty26)} units sold = {plan.avgPrice.toFixed(2)} a unit.
+                </>
+              ) : (
+                <>No units sold in 2026, so there is no average price.</>
+              )
+            }
+          />
+          <Fact
+            label="Spot cover"
+            value={weeks(c.spot)}
+            hint="stock ÷ this month's sales"
+            explain={<>Stock at cost {compact(item.stockValue)} ÷ this month&apos;s sales cost a week ({compact(item.salesCostMtd)} over {isoToDate(dataDate).getUTCDate()} days × 7).</>}
+          />
+          <Fact
+            label="Forward cover"
+            value={weeks(c.forward)}
+            hint="stock ÷ last 90 days' sales"
+            explain={<>Stock at cost {compact(item.stockValue)} ÷ the last 90 days&apos; sales cost a week ({compact(item.salesCost90)} ÷ 12.9 weeks).</>}
+          />
         </dl>
 
         <OrderSuggestion r={r} />
@@ -289,8 +336,12 @@ export type Bar = { year: string; value: number; ytd?: number; note?: string; fo
  * Plain SVG bar chart. Each bar shows its units on top and, under the year,
  * the change against the year before. Hovering or tapping a bar highlights it.
  */
-export function SalesChart({ years }: { years: Bar[] }) {
-  const [hover, setHover] = useState<number | null>(null);
+export function SalesChart({ years, onPick }: { years: Bar[]; /** Told which bar is hovered or tapped (null = none). */ onPick?: (i: number | null) => void }) {
+  const [hover, setHoverState] = useState<number | null>(null);
+  const setHover = (next: number | null) => {
+    setHoverState(next);
+    onPick?.(next);
+  };
   const yoy = yearOnYear(years.map((y) => y.value));
   const W = 360;
   const H = 205;
@@ -315,7 +366,7 @@ export function SalesChart({ years }: { years: Bar[] }) {
             key={y.year}
             onMouseEnter={() => setHover(i)}
             onMouseLeave={() => setHover(null)}
-            onClick={() => setHover((h) => (h === i ? null : i))}
+            onClick={() => setHover(hover === i ? null : i)}
             className="cursor-pointer"
           >
             <title>{`${y.year}${y.note ? ` (${y.note})` : ""}: ${label} units`}</title>
@@ -362,12 +413,50 @@ export function SalesChart({ years }: { years: Bar[] }) {
   );
 }
 
-export function Fact({ label, value, hint, warn }: { label: string; value: string; hint?: string; warn?: boolean }) {
-  return (
-    <div>
-      <dt className="text-xs text-zinc-500">{label}</dt>
+/**
+ * One number in a panel. With `explain`, the number is a button: clicking it
+ * opens a short note on how it is worked out (and links, if any).
+ */
+export function Fact({
+  label,
+  value,
+  hint,
+  warn,
+  explain,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  warn?: boolean;
+  explain?: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const body = (
+    <>
+      <dt className="text-xs text-zinc-500">
+        {label}
+        {explain && (
+          <span aria-hidden="true" className={`ml-1 ${open ? "text-violet-700" : "text-zinc-300"}`}>
+            ⓘ
+          </span>
+        )}
+      </dt>
       <dd className={`font-semibold tabular-nums ${warn ? "text-red-700" : "text-zinc-900"}`}>{value}</dd>
       {hint && <dd className="text-xs text-zinc-400">{hint}</dd>}
+    </>
+  );
+  if (!explain) return <div>{body}</div>;
+  return (
+    <div className={open ? "col-span-full" : ""}>
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        title={open ? "Hide how this is worked out" : "Show how this is worked out"}
+        className={`-mx-2 -my-1 block rounded-md px-2 py-1 text-left transition hover:bg-violet-50 ${open ? "bg-violet-50" : ""}`}
+      >
+        {body}
+      </button>
+      {open && <div className="mt-1 rounded-md border border-violet-100 bg-white px-3 py-2 text-xs leading-relaxed text-zinc-600">{explain}</div>}
     </div>
   );
 }

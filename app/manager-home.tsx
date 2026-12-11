@@ -196,7 +196,7 @@ export default function ManagerHome() {
             />
             <Tile
               label={`${settings.markdownPct}% markdown`}
-              value={`${Math.round(summary.totals.markdownQty).toLocaleString("en-US")} units`}
+              value={`${compact(summary.totals.markdownQty)} units`}
               sub={`excess stock to clear · markdown ${compact(summary.totals.markdownCost)}`}
               tone="text-sky-700"
               onClick={() => openView("markdown")}

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { isoToDate } from "@/lib/settings";
 import { useSettings } from "@/lib/store";
@@ -107,10 +108,45 @@ export default function GroupPanel({
         </section>
 
         <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 text-sm">
-          <Fact label="Stock" value={`${num(stockQty)} units`} hint={`${compact(stockValue)} at cost`} warn={stockQty <= 0} />
-          <Fact label="On order" value={`${num(onOrder)} units`} />
-          <Fact label="Units / week" value={weekly ? weekly.toFixed(1) : "–"} hint="forecast demand" />
-          <Fact label="Stock lasts" value={weeks(weeksLeft)} hint="stock + on order ÷ units/week" />
+          <Fact
+            label="Stock"
+            value={`${num(stockQty)} units`}
+            hint={`${compact(stockValue)} at cost`}
+            warn={stockQty <= 0}
+            explain={<>The stock of all {members.length} SKUs in this collection added up, from the file on {shortDate(isoToDate(dataDate))}.</>}
+          />
+          <Fact
+            label="On order"
+            value={`${num(onOrder)} units`}
+            explain={
+              <>
+                Confirmed orders for these SKUs not yet marked received.{" "}
+                <Link href="/orders" className="font-medium text-violet-700 hover:underline">
+                  See open orders →
+                </Link>
+              </>
+            }
+          />
+          <Fact
+            label="Units / week"
+            value={weekly ? weekly.toFixed(1) : "–"}
+            hint="forecast demand"
+            explain={<>Each SKU&apos;s own forecast a week (2026 pace × its last year&apos;s growth), added up. Open a SKU below to see its numbers.</>}
+          />
+          <Fact
+            label="Stock lasts"
+            value={weeks(weeksLeft)}
+            hint="stock + on order ÷ units/week"
+            explain={
+              weeksLeft === null ? (
+                <>Nothing is forecast to sell, so the stock does not run down.</>
+              ) : (
+                <>
+                  ({num(stockQty)} in stock + {num(onOrder)} on order) ÷ {weekly.toFixed(1)} a week = {weeks(weeksLeft)}.
+                </>
+              )
+            }
+          />
           <Fact
             label="Order now"
             value={toOrder.length ? `${num(sum((r) => (r.plan.action === "Order now" ? r.plan.suggestedQty : 0)))} units` : "nothing"}

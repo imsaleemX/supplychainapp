@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { daysOverdue, lineId, lineValue, orderTotal, type Order } from "@/lib/orders";
 import { setOrderStatus, sharedEnabled, useData, useOrders, useToday } from "@/lib/store";
 import { openOrdersFor } from "@/lib/vendors";
@@ -18,6 +18,13 @@ export default function OrdersView() {
   // Today is only known in the browser; until then nothing is shown as overdue.
   const today = useToday();
   const [expanded, setExpanded] = useState<string | null>(null);
+  // What the tiles show in the "Coming in" list: all (by ETA), only overdue, or biggest value first.
+  const [view, setView] = useState<"all" | "overdue" | "value">("all");
+  const listRef = useRef<HTMLElement>(null);
+  const pick = (v: typeof view) => {
+    setView((cur) => (cur === v ? "all" : v));
+    listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   // Open order lines that match no item in the latest upload: they don't count
   // as on order, so ordering again would be suggested. Shown as a warning.
@@ -35,6 +42,12 @@ export default function OrdersView() {
     .sort((a, b) => (b.receivedDate ?? "").localeCompare(a.receivedDate ?? ""));
   const lateCount = open.filter((o) => overdue(o) > 0).length;
   const openValue = open.reduce((t, o) => t + orderTotal(o.lines), 0);
+  const shown =
+    view === "overdue"
+      ? open.filter((o) => overdue(o) > 0)
+      : view === "value"
+        ? [...open].sort((a, b) => orderTotal(b.lines) - orderTotal(a.lines))
+        : open;
 
   return (
     <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
@@ -47,13 +60,26 @@ export default function OrdersView() {
       </header>
 
       <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Tile label="Open orders" value={String(open.length)} sub={`${num(open.reduce((t, o) => t + units(o), 0))} units coming`} />
-        <Tile label="Value on order" value={compact(openValue)} sub="at cost" />
+        <Tile
+          label="Open orders"
+          value={String(open.length)}
+          sub={`${num(open.reduce((t, o) => t + units(o), 0))} units coming`}
+          active={false}
+          hint="Show all open orders, earliest ETA first"
+          onClick={() => {
+            setView("all");
+            listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }}
+        />
+        <Tile label="Value on order" value={compact(openValue)} sub="at cost" active={view === "value"} hint="Show the biggest orders first" onClick={() => pick("value")} />
         <Tile
           label="Overdue"
           value={String(lateCount)}
           sub="past their ETA and not received"
           tone={lateCount ? "text-red-700" : "text-zinc-900"}
+          active={view === "overdue"}
+          hint="Show only overdue orders"
+          onClick={() => pick("overdue")}
         />
       </section>
 
@@ -63,8 +89,15 @@ export default function OrdersView() {
         </p>
       )}
 
-      <section className="mt-6 rounded-lg border border-zinc-200 bg-white">
-        <h2 className="border-b border-zinc-200 px-4 py-3 text-sm font-semibold text-zinc-900">Coming in (earliest ETA first)</h2>
+      <section ref={listRef} className="mt-6 scroll-mt-4 rounded-lg border border-zinc-200 bg-white">
+        <h2 className="flex flex-wrap items-center gap-3 border-b border-zinc-200 px-4 py-3 text-sm font-semibold text-zinc-900">
+          Coming in ({view === "overdue" ? "overdue only" : view === "value" ? "biggest value first" : "earliest ETA first"})
+          {view !== "all" && (
+            <button onClick={() => setView("all")} className="text-xs font-normal text-violet-700 hover:underline">
+              Show all
+            </button>
+          )}
+        </h2>
         {open.length === 0 ? (
           <p className="p-8 text-center text-sm text-zinc-500">
             No open orders. Pick a vendor on the{" "}
@@ -75,7 +108,7 @@ export default function OrdersView() {
           </p>
         ) : (
           <OrderTable
-            orders={open}
+            orders={shown}
             overdue={overdue}
             unmatched={unmatched}
             unmatchedIn={unmatchedIn}
@@ -244,12 +277,22 @@ function OrderTable({
   );
 }
 
-function Tile(props: { label: string; value: string; sub: string; tone?: string }) {
+function Tile(props: { label: string; value: string; sub: string; tone?: string; active: boolean; hint: string; onClick: () => void }) {
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-4">
-      <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">{props.label}</div>
+    <button
+      onClick={props.onClick}
+      aria-pressed={props.active}
+      title={props.active ? "Click again to show all open orders" : props.hint}
+      className={`group rounded-lg border bg-white p-4 text-left transition hover:border-violet-400 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-violet-600 ${props.active ? "border-violet-600 ring-2 ring-violet-200" : "border-zinc-200"}`}
+    >
+      <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-zinc-500">
+        {props.label}
+        <span className={`normal-case tracking-normal text-violet-700 transition ${props.active ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+          {props.active ? "Showing ✓" : "View list →"}
+        </span>
+      </div>
       <div className={`mt-1 text-2xl font-bold tabular-nums ${props.tone ?? "text-zinc-900"}`}>{props.value}</div>
       <div className="mt-1 text-xs text-zinc-500">{props.sub}</div>
-    </div>
+    </button>
   );
 }

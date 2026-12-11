@@ -306,9 +306,14 @@ function Tile(props: { label: string; value: string; sub: string; tone?: string;
     <button
       onClick={props.onClick}
       aria-pressed={props.active}
-      className={`rounded-lg border bg-white p-4 text-left transition hover:border-violet-400 ${props.active ? "border-violet-500 ring-2 ring-violet-200" : "border-zinc-200"}`}
+      className={`group rounded-lg border bg-white p-4 text-left transition hover:border-violet-400 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-violet-600 ${props.active ? "border-violet-600 ring-2 ring-violet-200" : "border-zinc-200"}`}
     >
-      <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">{props.label}</div>
+      <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-zinc-500">
+        {props.label}
+        <span className={`normal-case tracking-normal text-violet-700 transition ${props.active ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+          {props.active ? "Showing ✓" : "View list →"}
+        </span>
+      </div>
       <div className={`mt-1 text-2xl font-bold tabular-nums ${props.tone ?? "text-zinc-900"}`}>{props.value}</div>
       <div className="mt-1 text-xs text-zinc-500">{props.sub}</div>
     </button>
