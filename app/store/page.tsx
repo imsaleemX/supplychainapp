@@ -25,6 +25,10 @@ import { useRequestEditor } from "./request-editor";
 
 const PAGE = 100;
 const num = (n: number) => Math.round(n).toLocaleString();
+/** Weeks of cover: "–" when nothing sold, one decimal under 10, capped at 999+. */
+const wks = (n: number | null) => (n === null ? "–" : n > 999 ? "999+" : n < 10 ? n.toFixed(1) : num(n));
+/** Under 4 weeks of cover is shown in red. */
+const coverTone = (n: number | null) => (n !== null && n < 4 ? "font-medium text-red-700" : "text-zinc-600");
 /** Averages under 10 keep one decimal (0.4 a month is not 0). */
 const avg = (n: number) => (n > 0 && n < 10 ? n.toFixed(1) : num(n));
 
@@ -203,7 +207,8 @@ export default function StorePage() {
 
           <p className="mt-4 text-xs text-zinc-500">
             Your sales are estimated: the item&apos;s sales × your store&apos;s share of the brand ({brands.map((b) => `${b} ${(shares[b] * 100).toFixed(1)}%`).join(", ")}). The file has no
-            item-by-store sales yet. Total stock is the file&apos;s figure; the warehouse and stores split is estimated from the warehouses&apos; share of all
+            item-by-store sales yet. Spot and forward cover are the weeks the total stock lasts at this month&apos;s and the last 90 days&apos; pace
+            (red under 4 weeks). Total stock is the file&apos;s figure; the warehouse and stores split is estimated from the warehouses&apos; share of all
             stock. Click an item for its details. Requests more than {Math.round((OVER_LIMIT - 1) * 100)}% above the
             suggestion are shown in red: add a reason.
           </p>
@@ -279,6 +284,8 @@ export default function StorePage() {
                   {th("warehouseStock", "Warehouse SOH (est.)", { right: true, title: "Estimated: total × the warehouses' share of all stock" })}
                   {th("storesStock", "Stores stock (est.)", { right: true, title: "Estimated: total × the stores' share of all stock" })}
                   {th("stock", "Total stock", { right: true })}
+                  {th("spotCover", "Spot cover (wks)", { right: true, title: "Weeks the total stock lasts at this month's pace" })}
+                  {th("forwardCover", "Fwd cover (wks)", { right: true, title: "Weeks the total stock lasts at the last 90 days' pace" })}
                   {th("suggested", "Suggested", { right: true })}
                   {th("requested", "My qty", { right: true })}
                   <th className="px-3 py-2">Reason / note</th>
@@ -348,6 +355,8 @@ function Row({
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{stockCell(l.warehouseStock)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{stockCell(l.storesStock)}</td>
       <td className={`px-3 py-2 text-right tabular-nums ${l.stock <= 0 ? "text-red-700" : "text-zinc-900"}`}>{num(l.stock)}</td>
+      <td className={`px-3 py-2 text-right tabular-nums ${coverTone(l.spotCover)}`}>{wks(l.spotCover)}</td>
+      <td className={`px-3 py-2 text-right tabular-nums ${coverTone(l.forwardCover)}`}>{wks(l.forwardCover)}</td>
       <td className="px-3 py-2 text-right font-medium tabular-nums text-zinc-900">{num(l.suggested)}</td>
       <td className="px-3 py-2 text-right">
         {qtyInput}

@@ -138,3 +138,18 @@ test("ties show the best sellers first, so the default order matches the list as
   assert.equal(codes(sortLines(lines, "vendor", "asc")), "C3,C2,C1");
   assert.equal(codes(sortLines(lines, "vendor", "desc")), "C2,C3,C1");
 });
+
+test("spot and forward cover in weeks, the same as the rest of the app; none when nothing sold", () => {
+  // Stock worth 700; 70 of sales cost this month so far; 900 in the last 90 days.
+  const [line] = storeLines(
+    [item({ qty26: 10, stockQty: 70, stockValue: 700, salesCostMtd: 70, salesCost90: 900 })],
+    { "Brand A": 1 },
+    yearEnd,
+    13,
+  );
+  assert.ok(Math.abs(line.spotCover! - 700 / ((70 / yearEnd.getUTCDate()) * 7)) < 1e-9); // days of the month so far
+  assert.ok(Math.abs(line.forwardCover! - 700 / (900 / (90 / 7))) < 1e-9);
+  const [none] = storeLines([item({ qty25: 5, stockQty: 3, stockValue: 30 })], { "Brand A": 1 }, yearEnd, 13);
+  assert.equal(none.spotCover, null);
+  assert.equal(none.forwardCover, null);
+});

@@ -10,6 +10,7 @@ import type { DemandLine } from "@/lib/store-demand";
 import { useRequestEditor } from "./request-editor";
 
 const num = (n: number) => Math.round(n).toLocaleString();
+const coverText = (n: number | null) => (n === null ? "– (no sales)" : `${n > 999 ? "999+" : n < 10 ? n.toFixed(1) : num(n)} wks`);
 const avg = (n: number) => (n > 0 && n < 10 ? n.toFixed(1) : num(n));
 
 export default function ItemDetails({
@@ -191,6 +192,8 @@ export default function ItemDetails({
             <Fact label="Warehouse (est.)" value={l.warehouseStock === null ? "–" : num(l.warehouseStock)} />
             <Fact label="Stores (est.)" value={l.storesStock === null ? "–" : num(l.storesStock)} />
             <Fact label="Total" value={num(l.stock)} warn={l.stock <= 0} />
+            <Fact label="Spot cover" value={coverText(l.spotCover)} hint="at this month's pace" warn={l.spotCover !== null && l.spotCover < 4} />
+            <Fact label="Forward cover" value={coverText(l.forwardCover)} hint="at the last 90 days' pace" warn={l.forwardCover !== null && l.forwardCover < 4} />
           </dl>
           <p className="mt-1 text-xs text-zinc-500">
             The file has one stock total per item. It is split by the warehouses&apos; share of all stock in the store list, which is a share

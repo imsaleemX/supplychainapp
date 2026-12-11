@@ -5,7 +5,7 @@
 // estimated: the item's sales × the store's share of that brand's 2026 units
 // (from the "Monthly Unit brand wise Sales" sheet).
 
-import { annualise, yearlyGrowth, type Item } from "./cover.ts";
+import { annualise, covers, yearlyGrowth, type Item } from "./cover.ts";
 
 /** A request above suggested × this is flagged as excess (owner: "highlight over the suggested qty"; 20% leeway). */
 export const OVER_LIMIT = 1.2;
@@ -39,6 +39,13 @@ export type DemandLine = {
   /** Estimated split of that total (null when the file has no stock shares). */
   warehouseStock: number | null;
   storesStock: number | null;
+  /**
+   * Weeks of cover for the whole company (total stock): spot = at this
+   * month's pace, forward = at the last 90 days' pace. Null when nothing sold
+   * in that period. Only the weeks are shown to stores, never the values.
+   */
+  spotCover: number | null;
+  forwardCover: number | null;
   /** System suggestion for this store for the order window. */
   suggested: number;
 };
@@ -66,6 +73,7 @@ export function storeLines(
     const annual = annualise(Math.max(i.qty26, 0), dataDate);
     const growth = yearlyGrowth([i.qty23, i.qty24, i.qty25, annual]);
     const weekly = (annual * (1 + growth)) / 52;
+    const cover = covers(i, dataDate);
     lines.push({
       code: i.code,
       name: i.name,
@@ -86,6 +94,8 @@ export function storeLines(
       stock,
       warehouseStock: whShare === null ? null : Math.round(stock * whShare),
       storesStock: whShare === null ? null : stock - Math.round(stock * whShare),
+      spotCover: cover.spot,
+      forwardCover: cover.forward,
       suggested: Math.max(0, Math.round(weekly * share * windowWeeks)),
     });
   }
@@ -105,6 +115,8 @@ export type SortKey =
   | "warehouseStock"
   | "storesStock"
   | "stock"
+  | "spotCover"
+  | "forwardCover"
   | "suggested"
   | "requested";
 export type SortDir = "asc" | "desc";
