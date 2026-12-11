@@ -45,6 +45,8 @@ Each change to settings, open orders or drafts is applied to the latest saved ve
 
 The server builds the store copy itself from the uploaded file, so costs and values can't reach a store even if a browser sent them.
 
+The server also checks each upload before saving it: every item needs a code and a name, only the app's known columns are accepted, and an empty file is refused, so it can't wipe the saved data.
+
 ## Good to know
 
 - `data/` is never committed (see `.gitignore`): it holds real company data and the users.

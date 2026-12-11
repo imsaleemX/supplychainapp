@@ -270,30 +270,36 @@ export function useBrand(): string {
  * it is on. Without the database every change is applied and saved at once, as
  * before.
  *
- * With the database (review of PR #42):
- * - Each change is applied on screen at once, then queued. The queue handles one
- *   change at a time per value, so saves reach the server in order.
+ * With the database (reviews of PR #42 and #43):
+ * - Each change is queued. The queue handles one change at a time per value,
+ *   so saves reach the server in order.
  * - Before saving, the latest value is fetched again and the change is applied
  *   to it, so a change made by a colleague since this page loaded is kept.
- * - If that fetch fails, nothing is saved (an empty default must never be saved
- *   over the team's data) and the top bar says the change was not saved.
+ * - Once the first load has finished, a change also shows on screen at once
+ *   (the settings boxes need that). Before it, the screen waits for the saved
+ *   value, so it never flashes the defaults.
+ * - If the latest value can't be loaded, nothing is saved (an empty default
+ *   must never be saved over the team's data) and the top bar says why.
  */
 function persisted<T>(key: string, parse: (v: unknown) => T, initial: T) {
   let queue: Promise<void> = Promise.resolve();
   let waiting = 0;
+  let loaded = false;
 
-  /** The latest saved value from the server, or null when it could not be loaded. */
-  async function latest(): Promise<{ value: T } | null> {
+  type Latest = { value: T } | { problem: string };
+
+  /** The latest saved value from the server, or why it can't be used. */
+  async function latest(): Promise<Latest> {
     const session = await whenSessionKnown();
     // Only the commercial team may read and change the shared data.
-    if (!isCommercial(session)) return null;
+    if (!isCommercial(session)) return { problem: "Only the commercial team can change this." };
     const res = await loadShared(key);
-    if (!res.ok) return null;
+    if (!res.ok) return { problem: "the team's latest data could not be loaded. Reload the page and try again." };
     if (res.value === null) return { value: initial }; // nothing saved yet
     try {
       return { value: parse(res.value) };
     } catch {
-      return null; // broken saved value: don't save over it
+      return { problem: "the saved data could not be read. Ask whoever manages the app to check the database." };
     }
   }
 
@@ -301,7 +307,9 @@ function persisted<T>(key: string, parse: (v: unknown) => T, initial: T) {
     waiting++;
     queue = queue
       .then(job)
-      .catch(() => {})
+      .catch(() => {
+        sharedErrorStore.set("Your last change was not saved: something went wrong. Reload the page and try again.");
+      })
       .finally(() => {
         waiting--;
       });
@@ -312,7 +320,8 @@ function persisted<T>(key: string, parse: (v: unknown) => T, initial: T) {
       enqueue(async () => {
         const saved = await latest();
         // Only show it when no change of this person is still waiting.
-        if (saved && waiting === 1) store.set(saved.value);
+        if ("value" in saved && waiting === 1) store.set(saved.value);
+        loaded = true;
       });
       return;
     }
@@ -339,20 +348,35 @@ function persisted<T>(key: string, parse: (v: unknown) => T, initial: T) {
         }
         return;
       }
-      store.set(fn(store.get()));
-      enqueue(async () => {
-        const saved = await latest();
-        if (!saved) {
-          sharedErrorStore.set("Your last change was not saved: the team's latest data could not be loaded. Reload the page and try again.");
+      if (loaded) {
+        try {
+          store.set(fn(store.get()));
+        } catch {
+          sharedErrorStore.set("Your last change was not saved: something went wrong. Reload the page and try again.");
           return;
         }
-        const next = fn(saved.value);
+      }
+      enqueue(async () => {
+        const saved = await latest();
+        if (!("value" in saved)) {
+          sharedErrorStore.set(`Your last change was not saved: ${saved.problem}`);
+          return;
+        }
+        const next = fn(saved.value); // if this throws, enqueue reports it
         // Show the merged value, unless a newer change is already waiting (it will show its own).
         if (waiting === 1) store.set(next);
-        await saveShared(key, next);
+        if (await saveShared(key, next)) clearSaveError();
       });
     },
   };
+}
+
+/** A successful save clears an old "not saved" message from the top bar. */
+function clearSaveError() {
+  const shown = sharedErrorStore.get();
+  if (shown && (shown.startsWith("Your last change was not saved") || shown.startsWith("Could not save your change"))) {
+    sharedErrorStore.set(null);
+  }
 }
 
 // ---------- planning settings ----------

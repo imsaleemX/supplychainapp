@@ -43,14 +43,41 @@ test("the server builds the store copy itself, so costs never reach a store", ()
     stockQty: 9, unitCost: 5, stockValue: 45, salesCostMtd: 1, salesCost90: 2,
   };
   const checked = checkUpload({ items: packItems([item]), brandMonths: null }, [{ code: 101, name: "Store A" }, { name: "no code" }]);
-  assert.ok(checked);
+  assert.ok(!("error" in checked));
   const fields = checked.store.items.fields;
   for (const hidden of ["vendor", "sales26", "unitCost", "stockValue", "salesCostMtd", "salesCost90"]) assert.ok(!fields.includes(hidden), hidden);
   assert.deepEqual(checked.store.stores, [{ code: "101", name: "Store A", segment: "" }]);
 });
 
-test("an upload in the wrong shape is refused", () => {
-  assert.equal(checkUpload(null, []), null);
-  assert.equal(checkUpload({ items: { fields: ["code"], rows: [["C1", "extra"]] } }, []), null);
-  assert.equal(checkUpload({ items: { fields: ["code"], rows: [["C1"]] } }, "not a list"), null);
+const COLS = ["code", "name", "vendor", "qty23", "qty24", "qty25", "qty26", "sales26", "stockQty", "unitCost", "stockValue", "salesCostMtd", "salesCost90"];
+const row = (code: unknown, name: unknown = "A") => [code, name, "Vendor A", 1, 2, 3, 4, 40, 9, 5, 45, 1, 2];
+
+test("an upload in the wrong shape is refused, with the reason", () => {
+  const bad = (full: unknown, stores: unknown = []) => {
+    const r = checkUpload(full, stores);
+    assert.ok("error" in r, JSON.stringify(full));
+  };
+  bad(null);
+  bad({ items: { fields: COLS, rows: [[...row("C1"), "extra"]] } }); // row length
+  bad({ items: { fields: COLS, rows: [row("C1")] } }, "not a list"); // stores
+  bad({ items: { fields: [...COLS, "secret"], rows: [[...row("C1"), 1]] } }); // unknown column
+  bad({ items: { fields: COLS.slice(1), rows: [row("C1").slice(1)] } }); // no code column
+  bad({ items: { fields: ["code", "name"], rows: [["C1", "A"]] } }); // no sales, stock or cost columns
+  bad({ items: { fields: COLS, rows: [] } }); // empty: would wipe the data
+  bad({ items: { fields: COLS, rows: [row(null)] } }); // item without a code
+  bad({ items: { fields: COLS, rows: [row("C1", { nested: true })] } }); // odd cell
+  bad({ items: { fields: COLS, rows: [[...row("C1").slice(0, 3), "lots", ...row("C1").slice(4)]] } }); // text quantity
+});
+
+test("store codes are cleaned and de-duplicated; brand months keep only well-formed rows", () => {
+  const r = checkUpload(
+    {
+      items: { fields: COLS, rows: [row("C1")] },
+      brandMonths: { "Brand A": [{ month: 1, value: 10, qty: 2, gp: 0.5, asp: null }, { month: 13 }, "junk"], "Brand B": "junk" },
+    },
+    [{ code: 101, name: "Store A" }, { code: "101", name: "Again" }, { code: { x: 1 }, name: "Odd" }, null],
+  );
+  assert.ok(!("error" in r));
+  assert.deepEqual(r.store.stores, [{ code: "101", name: "Store A", segment: "" }]);
+  assert.deepEqual(r.full.brandMonths, { "Brand A": [{ month: 1, value: 10, qty: 2, gp: 0.5, asp: null }] });
 });
