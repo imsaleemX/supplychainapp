@@ -56,8 +56,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
               <Link href="/items" className={link}>All items</Link>
             </>
           )}
-          {/* Only with the shared database (not on the live Vercel site). */}
-          {user && <Link href="/store" className={link}>Store demand</Link>}
+          {(session.status === "off" || user) && <Link href="/store" className={link}>Store demand</Link>}
           {commercial && <Link href="/settings" className={link}>Settings</Link>}
           {commercial && <BrandPicker />}
           {user && (

@@ -1,0 +1,105 @@
+// Store demand (issue #39): what a store should ask for, and what it asked for.
+// Pure functions, so they can be tested.
+//
+// The file has no item × store sales yet, so a store's sales of an item are
+// estimated: the item's sales × the store's share of that brand's 2026 units
+// (from the "Monthly Unit brand wise Sales" sheet).
+
+import { annualise, yearlyGrowth, type Item } from "./cover.ts";
+
+/** A request above suggested × this is flagged as excess (owner: "highlight over the suggested qty"; 20% leeway). */
+export const OVER_LIMIT = 1.2;
+
+export type DemandLine = {
+  code: string;
+  name: string;
+  brand: string;
+  vendor: string;
+  collection: string;
+  /** The store's share of the brand's 2026 units (0.1 = 10%). */
+  share: number;
+  /** Estimated units this store sold (item units × share). */
+  myQty25: number;
+  myQty26: number;
+  /** Units sold by all stores. */
+  allQty26: number;
+  /** Stock in the warehouse and all other locations (the file has one total). */
+  stock: number;
+  /** System suggestion for this store for the order window. */
+  suggested: number;
+};
+
+/**
+ * The items a store can ask for: those of the brands it sells, that sold in
+ * 2025 or 2026 or have stock. Suggested qty = the item's forecast weekly
+ * demand (same rule as the rest of the app: 2026 pace × last year's growth)
+ * × the store's share × the order window in weeks.
+ */
+export function storeLines(items: Item[], shares: Record<string, number>, dataDate: Date, windowWeeks: number): DemandLine[] {
+  const lines: DemandLine[] = [];
+  for (const i of items) {
+    const share = shares[i.brand ?? ""] ?? 0;
+    if (share <= 0) continue;
+    const stock = Math.max(i.stockQty, 0);
+    if (i.qty26 <= 0 && i.qty25 <= 0 && stock <= 0) continue;
+    const annual = annualise(Math.max(i.qty26, 0), dataDate);
+    const growth = yearlyGrowth([i.qty23, i.qty24, i.qty25, annual]);
+    const weekly = (annual * (1 + growth)) / 52;
+    lines.push({
+      code: i.code,
+      name: i.name,
+      brand: i.brand ?? "",
+      vendor: i.vendor,
+      collection: i.collection && i.collection !== "-" ? i.collection : "",
+      share,
+      myQty25: Math.round(Math.max(i.qty25, 0) * share),
+      myQty26: Math.round(Math.max(i.qty26, 0) * share),
+      allQty26: Math.max(i.qty26, 0),
+      stock,
+      suggested: Math.max(0, Math.round(weekly * share * windowWeeks)),
+    });
+  }
+  return lines.sort((a, b) => b.suggested - a.suggested || b.myQty26 - a.myQty26 || a.name.localeCompare(b.name));
+}
+
+/** How far a request is over the suggestion: null when within the limit, else the excess units. */
+export function excess(requested: number, suggested: number): number | null {
+  if (requested <= 0) return null;
+  if (requested > suggested * OVER_LIMIT) return requested - suggested;
+  return null;
+}
+
+// ---------- requests saved per store ----------
+
+export type DemandRequest = { qty: number; note: string; updatedAt: string };
+export type StoreDemand = { requests: Record<string, DemandRequest>; submittedAt: string | null };
+/** Store code → its demand. */
+export type AllDemand = Record<string, StoreDemand>;
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Reads saved demand, keeping only well-formed requests. */
+export function parseDemand(raw: unknown): AllDemand {
+  const out: AllDemand = {};
+  if (!isObject(raw)) return out;
+  for (const [store, d] of Object.entries(raw)) {
+    if (!isObject(d) || !isObject(d.requests)) continue;
+    const requests: Record<string, DemandRequest> = {};
+    for (const [code, r] of Object.entries(d.requests)) {
+      if (isObject(r) && Number.isSafeInteger(r.qty) && (r.qty as number) > 0 && typeof r.updatedAt === "string") {
+        requests[code] = { qty: r.qty as number, note: typeof r.note === "string" ? r.note : "", updatedAt: r.updatedAt };
+      }
+    }
+    out[store] = { requests, submittedAt: typeof d.submittedAt === "string" ? d.submittedAt : null };
+  }
+  return out;
+}
+
+/** Sets (qty > 0) or removes (qty 0) one request. Any change re-opens a submitted demand. */
+export function withRequest(all: AllDemand, store: string, code: string, qty: number, note: string, now: string): AllDemand {
+  const current = all[store] ?? { requests: {}, submittedAt: null };
+  const requests = { ...current.requests };
+  if (qty > 0) requests[code] = { qty, note, updatedAt: now };
+  else delete requests[code];
+  return { ...all, [store]: { requests, submittedAt: null } };
+}

@@ -1,70 +1,314 @@
 "use client";
 
-// Store demand page. Issue #38 only shows who is signed in and that the
-// shared store data arrives; the demand panel itself is issue #39.
+// Store manager view (issue #39): a store sees its items with its own
+// (estimated) sales, sales across all stores and warehouse stock, gets a
+// suggested qty, and enters the qty it wants. Requests above the suggestion
+// are highlighted. Quantities only: no costs or values.
+// Requests are kept in this browser until the shared database is turned on.
 
-import { useEffect, useState } from "react";
-import { loadDataset, sharedEnabled } from "@/lib/shared";
-import type { StoreCopy } from "@/lib/stores";
-import { useSession } from "../app-shell";
+import { useMemo, useState } from "react";
+import { isoToDate, resolveDataDate } from "@/lib/settings";
+import { excess, OVER_LIMIT, storeLines, type DemandLine } from "@/lib/store-demand";
+import { storeShares } from "@/lib/stores";
+import {
+  chooseStore,
+  setRequest,
+  sharedEnabled,
+  submitDemand,
+  useChosenStore,
+  useData,
+  useDemand,
+  useSettings,
+} from "@/lib/store";
 
-type Loaded = { label: string; uploadDate: string; data: StoreCopy } | null | "loading";
+const PAGE = 100;
+const num = (n: number) => Math.round(n).toLocaleString();
 
 export default function StorePage() {
-  const session = useSession();
-  const [copy, setCopy] = useState<Loaded>("loading");
-  const [chosen, setChosen] = useState("");
+  const data = useData({ allBrands: true });
+  const settings = useSettings();
+  const demand = useDemand();
+  const storeCode = useChosenStore();
+  const [windowWeeks, setWindowWeeks] = useState(13);
+  const [search, setSearch] = useState("");
+  const [brand, setBrand] = useState("");
+  const [show, setShow] = useState<"all" | "suggested" | "requested" | "over">("all");
+  const [limit, setLimit] = useState(PAGE);
+  const [submitError, setSubmitError] = useState(false);
 
-  const signedIn = session.status === "signed-in";
-  useEffect(() => {
-    if (!signedIn) return;
-    let live = true;
-    void loadDataset<StoreCopy>("store").then((d) => {
-      if (live) setCopy(d ? { label: d.label, uploadDate: d.uploadDate, data: d.payload } : null);
-    });
-    return () => {
-      live = false;
+  const ready = data.status === "ready" ? data : null;
+  // Everything the page shows, worked out once per data, store and window.
+  const { stores, store, shares, lines, dataDate } = useMemo(() => {
+    const dataIso = ready ? resolveDataDate(settings, ready.meta.uploadDate) : null;
+    const date = dataIso ? isoToDate(dataIso) : null;
+    const list = [...(ready ? ready.stores : [])].sort((a, b) => (b.sales26 ?? 0) - (a.sales26 ?? 0) || a.name.localeCompare(b.name));
+    const chosen = list.find((s) => s.code === storeCode) ?? null;
+    const brandShares = ready?.storeBrandQty && chosen ? storeShares(ready.storeBrandQty, chosen.code) : {};
+    return {
+      stores: list,
+      store: chosen,
+      shares: brandShares,
+      lines: ready && date && chosen ? storeLines(ready.items, brandShares, date, windowWeeks) : [],
+      dataDate: date,
     };
-  }, [signedIn]);
+  }, [ready, settings, storeCode, windowWeeks]);
+  const mine = store ? demand[store.code] : undefined;
+  const requests = mine?.requests ?? {};
 
-  if (!sharedEnabled) {
-    return <Page>Store demand needs the shared database and logins. They are only on when the app runs on your own machine.</Page>;
+  if (sharedEnabled) {
+    return <Page>The store demand view runs with login switched off for now. Start the app without SHARED_DB=1.</Page>;
   }
-  if (!signedIn || copy === "loading") return <Page>Loading…</Page>;
-  if (!copy) return <Page>No data yet: the commercial team has not uploaded the data file.</Page>;
+  if (data.status === "loading") return <Page>Loading…</Page>;
+  if (!ready) return <Page>No data loaded yet. Upload the Excel file on the Vendors page first.</Page>;
+  if (!stores.length) {
+    return <Page>This file has no store list (the &quot;Unitwise Sales Contri%&quot; sheet). Upload the multi-brand export.</Page>;
+  }
 
-  const user = session.user;
-  const stores = copy.data.stores;
-  const code = user.role === "store" ? user.storeCode ?? "" : chosen;
-  const store = stores.find((s) => s.code === code);
+  const brands = Object.keys(shares).sort();
+  const q = search.trim().toLowerCase();
+  const visible = lines.filter((l) => {
+    if (brand && l.brand !== brand) return false;
+    if (q && !`${l.name} ${l.code} ${l.collection} ${l.vendor}`.toLowerCase().includes(q)) return false;
+    const r = requests[l.code]?.qty ?? 0;
+    if (show === "suggested" && l.suggested <= 0) return false;
+    if (show === "requested" && r <= 0) return false;
+    if (show === "over" && excess(r, l.suggested) === null) return false;
+    return true;
+  });
+
+  const totals = lines.reduce(
+    (t, l) => {
+      const r = requests[l.code]?.qty ?? 0;
+      const x = excess(r, l.suggested);
+      return {
+        suggested: t.suggested + l.suggested,
+        requested: t.requested + r,
+        lines: t.lines + (r > 0 ? 1 : 0),
+        over: t.over + (x !== null ? 1 : 0),
+        overUnits: t.overUnits + (x ?? 0),
+      };
+    },
+    { suggested: 0, requested: 0, lines: 0, over: 0, overUnits: 0 },
+  );
+  const overWithoutNote = lines.filter((l) => excess(requests[l.code]?.qty ?? 0, l.suggested) !== null && !requests[l.code]?.note.trim()).length;
 
   return (
-    <Page>
-      <h1 className="mb-2 text-xl font-semibold text-zinc-900">Store demand</h1>
-      {user.role === "commercial" && (
-        <label className="mb-4 flex items-center gap-2 text-zinc-600">
-          View as store
-          <select value={chosen} onChange={(e) => setChosen(e.target.value)} className="rounded-md border border-zinc-300 px-2 py-1">
-            <option value="">Choose a store</option>
-            {stores.map((s) => (
-              <option key={s.code} value={s.code}>
-                {s.code} · {s.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {code && (
-        <p className="text-zinc-800">
-          Store <span className="font-medium">{code}</span>
-          {store ? ` · ${store.name}` : " (not in the store list of the latest file)"}
+    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-widest text-violet-700">Store manager</p>
+          <h1 className="mt-1 text-2xl font-bold text-zinc-900">Store demand</h1>
+          <p className="mt-1 text-sm text-zinc-500">
+            Data as of <span className="font-medium text-zinc-700">{dataDate?.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</span> ·{" "}
+            {ready.meta.label}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-3 text-sm">
+          <label className="flex flex-col gap-1 text-zinc-600">
+            Store
+            <select
+              value={store?.code ?? ""}
+              onChange={(e) => {
+                chooseStore(e.target.value);
+                setBrand("");
+                setLimit(PAGE);
+              }}
+              className={`w-80 rounded-md border px-2 py-1.5 ${store ? "border-violet-400 bg-violet-50 text-violet-900" : "border-zinc-300"}`}
+            >
+              <option value="">Choose your store</option>
+              {stores.map((s) => (
+                <option key={s.code} value={s.code}>
+                  {s.code} · {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-zinc-600">
+            Order for (weeks)
+            <input
+              type="number"
+              min={1}
+              max={52}
+              value={windowWeeks}
+              onChange={(e) => setWindowWeeks(Math.min(52, Math.max(1, Math.round(Number(e.target.value) || 1))))}
+              className="w-24 rounded-md border border-zinc-300 px-2 py-1.5"
+            />
+          </label>
+        </div>
+      </header>
+
+      {!store ? (
+        <p className="mt-8 text-sm text-zinc-600">Choose your store to see its items and enter the quantities you want.</p>
+      ) : !lines.length ? (
+        <p className="mt-8 text-sm text-zinc-600">
+          No brand sales found for this store in 2026 (it is not in the &quot;Monthly Unit brand wise Sales&quot; sheet), so there is nothing to
+          suggest.
         </p>
+      ) : (
+        <>
+          <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Tile label="Suggested for you" value={num(totals.suggested)} sub={`units for the next ${windowWeeks} weeks`} />
+            <Tile label="You asked for" value={num(totals.requested)} sub={`units on ${num(totals.lines)} items`} />
+            <Tile
+              label="Above suggestion"
+              value={num(totals.over)}
+              sub={`items · ${num(totals.overUnits)} extra units`}
+              tone={totals.over ? "text-red-700" : undefined}
+            />
+            <Tile
+              label="Status"
+              value={mine?.submittedAt ? "Submitted" : totals.lines ? "Draft" : "Not started"}
+              sub={mine?.submittedAt ? new Date(mine.submittedAt).toLocaleString() : "saved in this browser as you type"}
+              tone={mine?.submittedAt ? "text-emerald-700" : undefined}
+            />
+          </section>
+
+          <p className="mt-4 text-xs text-zinc-500">
+            Your sales are estimated: the item&apos;s sales × your store&apos;s share of the brand ({brands.map((b) => `${b} ${(shares[b] * 100).toFixed(1)}%`).join(", ")}). The file has no
+            item-by-store sales yet. Stock is the total in the warehouse and all locations. Requests more than {Math.round((OVER_LIMIT - 1) * 100)}% above the
+            suggestion are shown in red: add a reason.
+          </p>
+
+          <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+            <input
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setLimit(PAGE);
+              }}
+              placeholder="Search item, code, collection or vendor"
+              className="min-w-72 flex-1 rounded-md border border-zinc-300 px-3 py-1.5"
+            />
+            <select value={brand} onChange={(e) => setBrand(e.target.value)} className="rounded-md border border-zinc-300 px-2 py-1.5">
+              <option value="">All my brands</option>
+              {brands.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+            <select value={show} onChange={(e) => setShow(e.target.value as typeof show)} className="rounded-md border border-zinc-300 px-2 py-1.5">
+              <option value="all">All items</option>
+              <option value="suggested">With a suggestion</option>
+              <option value="requested">My requests</option>
+              <option value="over">Above suggestion</option>
+            </select>
+            <button
+              onClick={() => {
+                // Every request above the suggestion needs a reason first.
+                if (overWithoutNote > 0) {
+                  setSubmitError(true);
+                  setShow("over");
+                  return;
+                }
+                setSubmitError(false);
+                submitDemand(store.code);
+              }}
+              disabled={!totals.lines}
+              className="ml-auto rounded-md bg-violet-700 px-4 py-1.5 font-medium text-white hover:bg-violet-800 disabled:opacity-50"
+            >
+              {mine?.submittedAt ? "Submit again" : "Submit demand"}
+            </button>
+          </div>
+          {overWithoutNote > 0 && (
+            <p className={`mt-2 text-sm text-red-700 ${submitError ? "font-semibold" : ""}`}>
+              {overWithoutNote} {overWithoutNote === 1 ? "request is" : "requests are"} above the suggestion without a reason.
+              {submitError && " Add a reason to each red line, then submit."}
+            </p>
+          )}
+
+          <div className="mt-3 overflow-x-auto rounded-lg border border-zinc-200 bg-white">
+            <table className="w-full text-sm">
+              <thead className="bg-zinc-50 text-left text-xs text-zinc-500">
+                <tr>
+                  <th className="px-3 py-2">Item</th>
+                  <th className="px-3 py-2">Vendor</th>
+                  <th className="px-3 py-2 text-right" title="Estimated from your share of the brand">My sales &apos;25</th>
+                  <th className="px-3 py-2 text-right" title="Estimated from your share of the brand">My sales &apos;26</th>
+                  <th className="px-3 py-2 text-right">All stores &apos;26</th>
+                  <th className="px-3 py-2 text-right">Stock (all locations)</th>
+                  <th className="px-3 py-2 text-right">Suggested</th>
+                  <th className="px-3 py-2 text-right">My qty</th>
+                  <th className="px-3 py-2">Reason / note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.slice(0, limit).map((l) => (
+                  <Row key={`${store.code}-${l.code}`} line={l} store={store.code} request={requests[l.code]} />
+                ))}
+              </tbody>
+            </table>
+            {!visible.length && <p className="p-4 text-sm text-zinc-500">No items match.</p>}
+          </div>
+          {visible.length > limit && (
+            <button onClick={() => setLimit(limit + PAGE * 5)} className="mt-3 text-sm text-violet-700 hover:underline">
+              Show more ({num(visible.length - limit)} more items)
+            </button>
+          )}
+        </>
       )}
-      <p className="mt-1 text-zinc-500">
-        Data as of {copy.uploadDate}: {copy.data.items.rows.length.toLocaleString()} items, {stores.length} stores. Entering your
-        demand comes next.
-      </p>
-    </Page>
+    </main>
+  );
+}
+
+function Row({ line: l, store, request }: { line: DemandLine; store: string; request?: { qty: number; note: string } }) {
+  const qty = request?.qty ?? 0;
+  const over = excess(qty, l.suggested);
+  const save = (nextQty: number, note: string) => setRequest(store, l.code, nextQty, note);
+  return (
+    <tr className={`border-t border-zinc-100 ${over !== null ? "bg-red-50" : qty > 0 ? "bg-violet-50/40" : ""}`}>
+      <td className="max-w-80 px-3 py-2">
+        <div className="truncate font-medium text-zinc-900" title={l.name}>{l.name}</div>
+        <div className="truncate text-xs text-zinc-500">
+          {l.code} · {l.brand}
+          {l.collection && ` · ${l.collection}`}
+        </div>
+      </td>
+      <td className="max-w-48 truncate px-3 py-2 text-zinc-600" title={l.vendor}>{l.vendor}</td>
+      <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{num(l.myQty25)}</td>
+      <td className="px-3 py-2 text-right tabular-nums text-zinc-900">{num(l.myQty26)}</td>
+      <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{num(l.allQty26)}</td>
+      <td className={`px-3 py-2 text-right tabular-nums ${l.stock <= 0 ? "text-red-700" : "text-zinc-600"}`}>{num(l.stock)}</td>
+      <td className="px-3 py-2 text-right font-medium tabular-nums text-zinc-900">{num(l.suggested)}</td>
+      <td className="px-3 py-2 text-right">
+        <input
+          type="number"
+          min={0}
+          step={1}
+          defaultValue={qty || ""}
+          aria-label={`My qty for ${l.name}`}
+          onBlur={(e) => {
+            const v = Math.max(0, Math.round(Number(e.target.value) || 0));
+            if (v !== qty) save(v, request?.note ?? "");
+          }}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          className={`w-24 rounded-md border px-2 py-1 text-right tabular-nums ${over !== null ? "border-red-400 text-red-800" : "border-zinc-300"}`}
+        />
+        {over !== null && <div className="mt-0.5 text-xs text-red-700">+{num(over)} over</div>}
+      </td>
+      <td className="px-3 py-2">
+        <input
+          defaultValue={request?.note ?? ""}
+          placeholder={over !== null ? "Why more? (required)" : ""}
+          aria-label={`Note for ${l.name}`}
+          disabled={qty <= 0}
+          onBlur={(e) => {
+            if (qty > 0 && e.target.value !== (request?.note ?? "")) save(qty, e.target.value);
+          }}
+          className={`w-48 rounded-md border px-2 py-1 disabled:bg-zinc-50 ${over !== null && !request?.note.trim() ? "border-red-400" : "border-zinc-300"}`}
+        />
+      </td>
+    </tr>
+  );
+}
+
+function Tile({ label, value, sub, tone }: { label: string; value: string; sub: string; tone?: string }) {
+  return (
+    <div className="rounded-lg border border-zinc-200 bg-white p-4">
+      <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{label}</p>
+      <p className={`mt-1 text-2xl font-bold tabular-nums ${tone ?? "text-zinc-900"}`}>{value}</p>
+      <p className="mt-1 text-xs text-zinc-500">{sub}</p>
+    </div>
   );
 }
 

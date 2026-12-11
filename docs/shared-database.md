@@ -2,7 +2,7 @@
 
 Issue #38, option C: the shared database is one SQLite file, `data/app.db`, on the machine that runs the app. It uses the SQLite built into Node, so there is nothing to install.
 
-- **On your laptop** (`npm run dev`, or `npm run build` + `npm start`): login and the shared database are on.
+- **Off for now** (owner's choice, 11 Dec 2026): the app runs without login and keeps its data in each browser. To turn login and the shared database on, start the app with `SHARED_DB=1 npm run dev` (or `SHARED_DB=1 npm run build` and `SHARED_DB=1 npm start`).
 - **On Vercel** (the live site): they are off. Vercel does not keep files, so the live site stays as before: no login, sample data, each browser keeps its own data.
 
 Moving the app to a company server later (option A) needs no code change: run it there with `npm run build` and `npm start`, and the database file lives on that server.

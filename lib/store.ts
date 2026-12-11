@@ -8,6 +8,8 @@ import readXlsxFile from "read-excel-file/browser";
 import type { Item } from "./cover.ts";
 import { withRecentSales, type BrandMonths } from "./recent-sales.ts";
 import { brandsOf, packItems, readWorkbook, unpackItems, type Workbook } from "./workbook.ts";
+import type { Store, StoreBrandQty } from "./stores.ts";
+import { parseDemand, withRequest, type AllDemand } from "./store-demand.ts";
 import { createStore } from "./create-store.ts";
 import { isCommercial, loadDataset, loadShared, saveDatasets, saveShared, sharedEnabled, sharedErrorStore, whenSessionKnown } from "./shared.ts";
 import type { PackedItems } from "./workbook.ts";
@@ -20,6 +22,8 @@ import { DEFAULT_APP_SETTINGS, isoToDate, parseSettings, resolveDataDate, type A
 const KEY_ITEMS = "cover-dashboard:items";
 const KEY_META = "cover-dashboard:meta";
 const KEY_BRAND_MONTHS = "cover-dashboard:brand-months";
+/** The store list and each store's 2026 units per brand (issue #39). */
+const KEY_STORE_DATA = "cover-dashboard:stores";
 const KEY_BRAND = "planning:brand";
 const KEY_SETTINGS = "planning:settings";
 const DEMO_FILE = "/demo/sales-stock.xlsx";
@@ -51,7 +55,15 @@ export type DataMeta = {
 type RawState =
   | { status: "loading" }
   | { status: "empty"; error?: string }
-  | { status: "ready"; items: Item[]; brandMonths: BrandMonths | null; meta: DataMeta; error?: string };
+  | {
+      status: "ready";
+      items: Item[];
+      brandMonths: BrandMonths | null;
+      stores?: Store[];
+      storeBrandQty?: StoreBrandQty | null;
+      meta: DataMeta;
+      error?: string;
+    };
 
 export type DataState =
   | { status: "loading" }
@@ -65,6 +77,10 @@ export type DataState =
       brands: string[];
       /** 2026 sales per brand per month, when the file has that sheet. */
       brandMonths: BrandMonths | null;
+      /** Stores from the unit-wise sheet (empty when the file has none). */
+      stores: Store[];
+      /** 2026 units per store per brand, when the file has the monthly unit sheet. */
+      storeBrandQty: StoreBrandQty | null;
       error?: string;
     };
 
@@ -75,6 +91,15 @@ const dataStore = createStore<RawState>(LOADING, () => void loadSaved());
 async function readExcel(file: Blob): Promise<Workbook> {
   const sheets = await readXlsxFile(file);
   return readWorkbook(sheets.map((s) => ({ name: s.sheet, rows: s.data as unknown[][] })));
+}
+
+function readStoreData(): { stores: Store[]; storeBrandQty: StoreBrandQty | null } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY_STORE_DATA) ?? "null");
+    return { stores: Array.isArray(saved?.stores) ? saved.stores : [], storeBrandQty: saved?.storeBrandQty ?? null };
+  } catch {
+    return { stores: [], storeBrandQty: null };
+  }
 }
 
 function readBrandMonths(): BrandMonths | null {
@@ -129,7 +154,13 @@ async function loadSaved() {
     }
     const saved = localStorage.getItem(KEY_ITEMS);
     if (saved) {
-      dataStore.set({ status: "ready", items: unpackItems(JSON.parse(saved)), brandMonths: readBrandMonths(), meta: readMeta() });
+      dataStore.set({
+        status: "ready",
+        items: unpackItems(JSON.parse(saved)),
+        brandMonths: readBrandMonths(),
+        ...readStoreData(),
+        meta: readMeta(),
+      });
       return;
     }
     // No upload yet: use the local demo file if there is one (never committed).
@@ -187,10 +218,12 @@ export async function uploadExcel(file: File) {
     try {
       localStorage.setItem(KEY_ITEMS, JSON.stringify(packItems(book.items)));
       localStorage.setItem(KEY_BRAND_MONTHS, JSON.stringify(book.brandMonths));
+      localStorage.setItem(KEY_STORE_DATA, JSON.stringify({ stores: book.stores, storeBrandQty: book.storeBrandQty }));
       localStorage.setItem(KEY_META, JSON.stringify(meta));
     } catch {
       localStorage.removeItem(KEY_ITEMS);
       localStorage.removeItem(KEY_BRAND_MONTHS);
+      localStorage.removeItem(KEY_STORE_DATA);
       error = "File loaded, but it is too large to save in this browser: upload it again after a reload.";
     }
     dataStore.set({ status: "ready", ...book, meta, error });
@@ -204,6 +237,7 @@ export function clearUpload() {
   localStorage.removeItem(KEY_ITEMS);
   localStorage.removeItem(KEY_META);
   localStorage.removeItem(KEY_BRAND_MONTHS);
+  localStorage.removeItem(KEY_STORE_DATA);
   dataStore.set(LOADING);
   void loadSaved();
 }
@@ -233,6 +267,8 @@ export function useData({ allBrands = false }: { allBrands?: boolean } = {}): Da
       meta: raw.meta,
       brands,
       brandMonths: raw.brandMonths,
+      stores: raw.stores ?? [],
+      storeBrandQty: raw.storeBrandQty ?? null,
       error: raw.error,
     };
   }, [raw, all, brand, brands]);
@@ -466,6 +502,70 @@ export function useOrders(): Order[] {
 /** Marks an order received (its quantity stops counting as on order), or open again to undo. */
 export function setOrderStatus(id: string, status: Order["status"]) {
   orders.change((all) => withStatus(all, id, status, todayIso()));
+}
+
+// ---------- store demand (issue #39), kept in this browser for now ----------
+
+const KEY_DEMAND = "store-demand:requests";
+const KEY_DEMAND_STORE = "store-demand:store";
+const NO_DEMAND: AllDemand = {};
+
+const demandStore = createStore<AllDemand>(NO_DEMAND, () => {
+  try {
+    const saved = localStorage.getItem(KEY_DEMAND);
+    if (saved) demandStore.set(parseDemand(JSON.parse(saved)));
+  } catch {
+    // Broken saved demand: start empty.
+  }
+});
+
+function saveDemand(next: AllDemand) {
+  demandStore.set(next);
+  try {
+    localStorage.setItem(KEY_DEMAND, JSON.stringify(next));
+  } catch {
+    // Storage full or blocked: the change still applies until the page is closed.
+  }
+}
+
+export function useDemand(): AllDemand {
+  return useSyncExternalStore(demandStore.subscribe, demandStore.get, () => NO_DEMAND);
+}
+
+/** Sets a store's requested qty for an item (0 removes it). */
+export function setRequest(store: string, code: string, qty: number, note: string) {
+  demandStore.load();
+  saveDemand(withRequest(demandStore.get(), store, code, qty, note, new Date().toISOString()));
+}
+
+/** Marks a store's demand as submitted to the commercial team. */
+export function submitDemand(store: string) {
+  demandStore.load();
+  const all = demandStore.get();
+  saveDemand({ ...all, [store]: { requests: all[store]?.requests ?? {}, submittedAt: new Date().toISOString() } });
+}
+
+/** The store chosen on the store page (remembered in this browser). */
+const chosenStore = createStore<string>("", () => {
+  try {
+    chosenStore.set(localStorage.getItem(KEY_DEMAND_STORE) ?? "");
+  } catch {
+    // No storage: no store chosen.
+  }
+});
+
+export function useChosenStore(): string {
+  return useSyncExternalStore(chosenStore.subscribe, chosenStore.get, () => "");
+}
+
+export function chooseStore(code: string) {
+  chosenStore.load();
+  chosenStore.set(code);
+  try {
+    localStorage.setItem(KEY_DEMAND_STORE, code);
+  } catch {
+    // Not saved: still applies until the page is reloaded.
+  }
 }
 
 // ---------- today's date, read in the browser only ----------
