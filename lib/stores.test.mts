@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkUpload, makeStoreCopy, parseStoreBrandQty, parseStores, storeShares, isWarehouse, warehouseShare } from "./stores.ts";
+import { checkUpload, isWarehouse, makeStoreCopy, monthIndex, parseStoreBrandQty, parseStoreMonths, parseStores, storeShares, warehouseShare } from "./stores.ts";
 import { packItems, unpackItems } from "./workbook.ts";
 import type { Item } from "./cover.ts";
 
@@ -129,4 +129,38 @@ test("the warehouse share of stock comes from each unit's stock share", () => {
   assert.equal(isWarehouse({ code: "4", name: "Unit D", segment: "WHS - City" }), true);
   // No stock shares in the file: no split.
   assert.equal(warehouseShare([{ code: "1", name: "A", segment: "" }]), null);
+});
+
+test("store units per month, with months written as text, real dates or numbers; totals skipped", () => {
+  const rows = (jan: unknown, feb: unknown) => [
+    ["Unit Code", 101, 101, 102, "Grand Total"],
+    [null, "QTY'26", "QTY'26", "QTY'26", "QTY'26"],
+    ["Brand", "Brand A", "Brand B", "Brand A", "Brand A"],
+    [jan, 10, 1, 30, 41],
+    [feb, 20, 2, "-", 22],
+  ];
+  const expected = { "101": [11, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "102": [30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+  assert.deepEqual(parseStoreMonths(rows("Jan", "February")), expected);
+  assert.deepEqual(parseStoreMonths(rows(new Date(Date.UTC(2026, 0, 1)), new Date(Date.UTC(2026, 1, 1)))), expected);
+  assert.deepEqual(parseStoreMonths(rows(1, 2)), expected);
+  assert.equal(monthIndex("Total"), -1);
+  assert.equal(monthIndex(13), -1);
+  assert.equal(parseStoreMonths([["Brand", "A"], ["Jan", 1]]), null);
+});
+
+test("the commercial copy keeps the store figures (cleaned); the store copy still has no sales", () => {
+  const checked = checkUpload(
+    {
+      items: { fields: COLS, rows: [row("C1")] },
+      brandMonths: null,
+      storeBrandQty: { "101": { "Brand A": 10, "Brand B": "x" }, "102": "bad" },
+      storeMonths: { "101": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "102": [1, 2] },
+    },
+    [{ code: 101, name: "Store A", segment: "Mall", sales26: 500, stockShare: 0.1 }],
+  );
+  assert.ok(!("error" in checked));
+  assert.deepEqual(checked.full.stores, [{ code: "101", name: "Store A", segment: "Mall", sales26: 500, stockShare: 0.1 }]);
+  assert.deepEqual(checked.full.storeBrandQty, { "101": { "Brand A": 10 } });
+  assert.deepEqual(checked.full.storeMonths, { "101": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
+  assert.deepEqual(checked.store.stores, [{ code: "101", name: "Store A", segment: "Mall" }]);
 });

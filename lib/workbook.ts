@@ -4,7 +4,7 @@
 
 import { isItemSheet, rowsToItems, type Item } from "./cover.ts";
 import { parseBrandMonths, type BrandMonths } from "./recent-sales.ts";
-import { parseStoreBrandQty, parseStores, type Store, type StoreBrandQty } from "./stores.ts";
+import { parseStoreBrandQty, parseStoreMonths, parseStores, type Store, type StoreBrandQty, type StoreMonths } from "./stores.ts";
 
 export type Workbook = {
   items: Item[];
@@ -12,6 +12,8 @@ export type Workbook = {
   stores: Store[];
   /** 2026 units per store per brand, when the file has the monthly unit sheet. */
   storeBrandQty: StoreBrandQty | null;
+  /** 2026 units per store per month, from the same sheet. */
+  storeMonths: StoreMonths | null;
 };
 
 export function readWorkbook(sheets: { name: string; rows: unknown[][] }[]): Workbook {
@@ -33,10 +35,14 @@ export function readWorkbook(sheets: { name: string; rows: unknown[][] }[]): Wor
     }
   }
   let storeBrandQty: StoreBrandQty | null = null;
+  let storeMonths: StoreMonths | null = null;
   for (const s of sheets) {
     if (s === itemSheet) continue;
     storeBrandQty = parseStoreBrandQty(s.rows);
-    if (storeBrandQty) break;
+    if (storeBrandQty) {
+      storeMonths = parseStoreMonths(s.rows);
+      break;
+    }
   }
   // Keep only real stores from the store list, so a stray column (a total, a
   // note) cannot be counted as a store and shrink every store's share.
@@ -44,8 +50,12 @@ export function readWorkbook(sheets: { name: string; rows: unknown[][] }[]): Wor
     const known = new Set(stores.map((st) => st.code));
     const kept = Object.fromEntries(Object.entries(storeBrandQty).filter(([code]) => known.has(code)));
     storeBrandQty = Object.keys(kept).length ? kept : null;
+    if (storeMonths) {
+      const keptMonths = Object.fromEntries(Object.entries(storeMonths).filter(([code]) => known.has(code)));
+      storeMonths = Object.keys(keptMonths).length ? keptMonths : null;
+    }
   }
-  return { items: rowsToItems(itemSheet.rows), brandMonths, stores, storeBrandQty };
+  return { items: rowsToItems(itemSheet.rows), brandMonths, stores, storeBrandQty, storeMonths };
 }
 
 /** The brands in the data, A→Z (items with no brand are left out). */

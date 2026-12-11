@@ -8,11 +8,10 @@ import readXlsxFile from "read-excel-file/browser";
 import type { Item } from "./cover.ts";
 import { withRecentSales, type BrandMonths } from "./recent-sales.ts";
 import { brandsOf, packItems, readWorkbook, unpackItems, type Workbook } from "./workbook.ts";
-import type { Store, StoreBrandQty } from "./stores.ts";
+import type { FullData, Store, StoreBrandQty, StoreMonths } from "./stores.ts";
 import { parseDemand, withoutRequests, withRequest, type AllDemand } from "./store-demand.ts";
 import { createStore } from "./create-store.ts";
 import { isCommercial, loadDataset, loadShared, saveDatasets, saveShared, sharedEnabled, sharedErrorStore, whenSessionKnown } from "./shared.ts";
-import type { PackedItems } from "./workbook.ts";
 
 export { sharedEnabled };
 import { parseDrafts, type DraftLine, type Drafts } from "./drafts.ts";
@@ -61,6 +60,7 @@ type RawState =
       brandMonths: BrandMonths | null;
       stores?: Store[];
       storeBrandQty?: StoreBrandQty | null;
+      storeMonths?: StoreMonths | null;
       meta: DataMeta;
       error?: string;
     };
@@ -81,6 +81,8 @@ export type DataState =
       stores: Store[];
       /** 2026 units per store per brand, when the file has the monthly unit sheet. */
       storeBrandQty: StoreBrandQty | null;
+      /** 2026 units per store per month, when the file has the monthly unit sheet. */
+      storeMonths: StoreMonths | null;
       error?: string;
     };
 
@@ -93,12 +95,16 @@ async function readExcel(file: Blob): Promise<Workbook> {
   return readWorkbook(sheets.map((s) => ({ name: s.sheet, rows: s.data as unknown[][] })));
 }
 
-function readStoreData(): { stores: Store[]; storeBrandQty: StoreBrandQty | null } {
+function readStoreData(): { stores: Store[]; storeBrandQty: StoreBrandQty | null; storeMonths: StoreMonths | null } {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY_STORE_DATA) ?? "null");
-    return { stores: Array.isArray(saved?.stores) ? saved.stores : [], storeBrandQty: saved?.storeBrandQty ?? null };
+    return {
+      stores: Array.isArray(saved?.stores) ? saved.stores : [],
+      storeBrandQty: saved?.storeBrandQty ?? null,
+      storeMonths: saved?.storeMonths ?? null,
+    };
   } catch {
-    return { stores: [], storeBrandQty: null };
+    return { stores: [], storeBrandQty: null, storeMonths: null };
   }
 }
 
@@ -131,8 +137,8 @@ function readMeta(): DataMeta {
   return meta;
 }
 
-/** What is saved in the shared database for the commercial team (kind "full"). */
-type FullPayload = { items: PackedItems; brandMonths: BrandMonths | null };
+/** What is saved in the shared database for the commercial team (kind "full"); older saves have no store figures. */
+type FullPayload = Pick<FullData, "items" | "brandMonths"> & Partial<Omit<FullData, "items" | "brandMonths">>;
 
 async function loadSaved() {
   try {
@@ -146,6 +152,9 @@ async function loadSaved() {
               status: "ready",
               items: unpackItems(saved.payload.items),
               brandMonths: saved.payload.brandMonths ?? null,
+              stores: Array.isArray(saved.payload.stores) ? saved.payload.stores : [],
+              storeBrandQty: saved.payload.storeBrandQty ?? null,
+              storeMonths: saved.payload.storeMonths ?? null,
               meta: { label: saved.label, uploadDate: saved.uploadDate },
             }
           : { status: "empty" },
@@ -209,7 +218,13 @@ export async function uploadExcel(file: File) {
       const failed = await saveDatasets(
         meta.label,
         meta.uploadDate!,
-        { items: packItems(book.items), brandMonths: book.brandMonths } satisfies FullPayload,
+        {
+          items: packItems(book.items),
+          brandMonths: book.brandMonths,
+          stores: book.stores,
+          storeBrandQty: book.storeBrandQty,
+          storeMonths: book.storeMonths,
+        } satisfies FullPayload,
         book.stores,
       );
       dataStore.set({ status: "ready", ...book, meta, error: failed ?? undefined });
@@ -218,7 +233,7 @@ export async function uploadExcel(file: File) {
     try {
       localStorage.setItem(KEY_ITEMS, JSON.stringify(packItems(book.items)));
       localStorage.setItem(KEY_BRAND_MONTHS, JSON.stringify(book.brandMonths));
-      localStorage.setItem(KEY_STORE_DATA, JSON.stringify({ stores: book.stores, storeBrandQty: book.storeBrandQty }));
+      localStorage.setItem(KEY_STORE_DATA, JSON.stringify({ stores: book.stores, storeBrandQty: book.storeBrandQty, storeMonths: book.storeMonths }));
       localStorage.setItem(KEY_META, JSON.stringify(meta));
     } catch {
       localStorage.removeItem(KEY_ITEMS);
@@ -269,6 +284,7 @@ export function useData({ allBrands = false }: { allBrands?: boolean } = {}): Da
       brandMonths: raw.brandMonths,
       stores: raw.stores ?? [],
       storeBrandQty: raw.storeBrandQty ?? null,
+      storeMonths: raw.storeMonths ?? null,
       error: raw.error,
     };
   }, [raw, all, brand, brands]);
