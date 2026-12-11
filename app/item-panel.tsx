@@ -5,6 +5,7 @@ import { covers, yearOnYear } from "@/lib/cover";
 import { lateText, suggest } from "@/lib/explain";
 import { isoToDate, leadTimeFor } from "@/lib/settings";
 import { addToDraft, removeFromDraft, useDrafts, useSettings } from "@/lib/store";
+import { fileCollection } from "@/lib/groups";
 import type { RankedItem } from "@/lib/vendors";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -97,10 +98,16 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
           <div className="min-w-0">
             <p className="text-xs text-zinc-500">
               {r.fastSeller && <span className="text-amber-500">★ Fast seller · </span>}
+              {item.brand && `${item.brand} · `}
               {item.vendor}
             </p>
             <h2 className="mt-0.5 text-lg font-semibold text-zinc-900">{item.name}</h2>
             <p className="font-mono text-xs text-zinc-400">{item.code}</p>
+            {(item.collection || item.itemGroup) && (
+              <p className="mt-0.5 text-xs text-zinc-500">
+                {[fileCollection(item) && `Collection ${fileCollection(item)}`, item.itemGroup, item.itemClass].filter(Boolean).join(" · ")}
+              </p>
+            )}
           </div>
           <button ref={closeRef} onClick={onClose} aria-label="Close" title="Close (Esc)" className="rounded-md px-2 py-1 text-zinc-500 hover:bg-zinc-100">
             ✕

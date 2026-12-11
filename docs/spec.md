@@ -144,7 +144,15 @@ All of these are editable in **Settings**.
   - Qty'23–'26, Sales'26
   - STK Qty, Unit Cost, Stock Value
   - Sales Cost MTD, Average Sales Cost 90 Days
-- The file is read in the browser and kept in `localStorage`. Nothing is uploaded to a server.
+- **Multi-brand export (issue #34)**, the default from Dec 2026:
+  - **Item sheet:** Item Code, Item, Qty'YTD, Sales YTD, STK Qty, Unit Cost, TOT GP %, Stock Value, Qty'25–'23, Purchase Qty / Value 26, COGS 26, Vendor, Item Group, Item Department, Item Class, Brand, VPN, Purchase 25.
+  - **Brand × month sheet:** 2026 sales value, qty, GP % and ASP per brand per month.
+  - 2026 runs to the data date (10 Dec 2026); 2023–2025 are full years.
+  - **VPN** is the collection. When it is "-", the collection comes from the item name.
+  - This file has no "90 days" or "MTD" sales columns, so they are estimated for each item. The estimate is the item's COGS 26 × the share of its brand's 2026 units sold in the last 90 days, or this month, according to the brand × month sheet. A brand without a month pattern is assumed to sell evenly over the year.
+  - When Unit Cost is "-", it is worked out as Stock Value ÷ STK Qty.
+- **Brand filter:** a Brand picker in the top bar narrows every page to one brand. Open orders always show every brand.
+- The file is read in the browser and kept in `localStorage`, in a compact form. Nothing is uploaded to a server until issue #38 (Supabase).
 - The real company file is never committed. For local demos it lives in `public/demo/`, which git ignores.
 
 ## 8. Out of scope for this MVP

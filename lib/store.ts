@@ -3,22 +3,28 @@
 // Browser storage shared by every page: the uploaded Excel data and the
 // planning settings. Saved in localStorage, so it stays after a reload.
 
-import { useSyncExternalStore } from "react";
-import { readSheet } from "read-excel-file/browser";
-import { rowsToItems, type Item } from "./cover.ts";
+import { useMemo, useSyncExternalStore } from "react";
+import readXlsxFile from "read-excel-file/browser";
+import type { Item } from "./cover.ts";
+import { withRecentSales, type BrandMonths } from "./recent-sales.ts";
+import { brandsOf, packItems, readWorkbook, unpackItems, type Workbook } from "./workbook.ts";
 import { createStore } from "./create-store.ts";
 import { parseDrafts, type DraftLine, type Drafts } from "./drafts.ts";
 import { parseOrders, withStatus, type Order } from "./orders.ts";
-import { DEFAULT_APP_SETTINGS, parseSettings, type AppSettings } from "./settings.ts";
+import { DEFAULT_APP_SETTINGS, isoToDate, parseSettings, resolveDataDate, type AppSettings } from "./settings.ts";
 
 const KEY_ITEMS = "cover-dashboard:items";
 const KEY_META = "cover-dashboard:meta";
+const KEY_BRAND_MONTHS = "cover-dashboard:brand-months";
+const KEY_BRAND = "planning:brand";
 const KEY_SETTINGS = "planning:settings";
 const DEMO_FILE = "/demo/sales-stock.xlsx";
 const DEMO_LABEL = "Demo file (sales-stock.xlsx)";
 /** Made-up sample data, committed, so the live site shows something before an upload. */
 const SAMPLE_FILE = "/sample/sample-sales-stock.xlsx";
 export const SAMPLE_LABEL = "Sample data (made up)";
+/** The "data as of" date of the sample file. */
+export const SAMPLE_DATA_DATE = "2026-12-10";
 /** True for the built-in demo or sample data (not something the user uploaded). */
 export const isBuiltInData = (label: string) => label === DEMO_LABEL || label === SAMPLE_LABEL;
 
@@ -37,17 +43,42 @@ export type DataMeta = {
   uploadDate: string | null;
 };
 
+/** The data as read from the file, before the brand filter. */
+type RawState =
+  | { status: "loading" }
+  | { status: "empty"; error?: string }
+  | { status: "ready"; items: Item[]; brandMonths: BrandMonths | null; meta: DataMeta; error?: string };
+
 export type DataState =
   | { status: "loading" }
   | { status: "empty"; error?: string }
-  | { status: "ready"; items: Item[]; meta: DataMeta; error?: string };
+  | {
+      status: "ready";
+      /** Items of the chosen brand (all brands when none is chosen). */
+      items: Item[];
+      meta: DataMeta;
+      /** Every brand in the file, A→Z (empty for a file without a Brand column). */
+      brands: string[];
+      /** 2026 sales per brand per month, when the file has that sheet. */
+      brandMonths: BrandMonths | null;
+      error?: string;
+    };
 
-const LOADING: DataState = { status: "loading" };
+const LOADING: RawState = { status: "loading" };
 
-const dataStore = createStore<DataState>(LOADING, () => void loadSaved());
+const dataStore = createStore<RawState>(LOADING, () => void loadSaved());
 
-async function readExcel(file: Blob): Promise<Item[]> {
-  return rowsToItems((await readSheet(file)) as unknown[][]);
+async function readExcel(file: Blob): Promise<Workbook> {
+  const sheets = await readXlsxFile(file);
+  return readWorkbook(sheets.map((s) => ({ name: s.sheet, rows: s.data as unknown[][] })));
+}
+
+function readBrandMonths(): BrandMonths | null {
+  try {
+    return JSON.parse(localStorage.getItem(KEY_BRAND_MONTHS) ?? "null");
+  } catch {
+    return null;
+  }
 }
 
 function readMeta(): DataMeta {
@@ -75,7 +106,7 @@ async function loadSaved() {
   try {
     const saved = localStorage.getItem(KEY_ITEMS);
     if (saved) {
-      dataStore.set({ status: "ready", items: JSON.parse(saved), meta: readMeta() });
+      dataStore.set({ status: "ready", items: unpackItems(JSON.parse(saved)), brandMonths: readBrandMonths(), meta: readMeta() });
       return;
     }
     // No upload yet: use the local demo file if there is one (never committed).
@@ -83,8 +114,8 @@ async function loadSaved() {
     try {
       const res = await fetch(DEMO_FILE);
       if (res.ok) {
-        const items = await readExcel(await res.blob());
-        dataStore.set({ status: "ready", items, meta: { label: DEMO_LABEL, uploadDate: todayIso() } });
+        const book = await readExcel(await res.blob());
+        dataStore.set({ status: "ready", ...book, meta: { label: DEMO_LABEL, uploadDate: todayIso() } });
         return;
       }
     } catch {
@@ -93,12 +124,12 @@ async function loadSaved() {
     // Otherwise (e.g. on the live site): the made-up sample data.
     const sample = await fetch(SAMPLE_FILE);
     if (sample.ok) {
-      const items = await readExcel(await sample.blob());
+      const book = await readExcel(await sample.blob());
       dataStore.set({
         status: "ready",
-        items,
-        // The sample is an export "as of" 7 Dec 2026.
-        meta: { label: SAMPLE_LABEL, uploadDate: "2026-12-07" },
+        ...book,
+        // The sample is an export "as of" 10 Dec 2026.
+        meta: { label: SAMPLE_LABEL, uploadDate: SAMPLE_DATA_DATE },
       });
       return;
     }
@@ -112,19 +143,22 @@ export async function uploadExcel(file: File) {
   const previous = dataStore.get();
   dataStore.set(LOADING);
   try {
-    const items = await readExcel(file);
+    const book = await readExcel(file);
     const meta: DataMeta = {
       label: `${file.name} · uploaded ${new Date().toLocaleString()}`,
       uploadDate: todayIso(),
     };
     let error: string | undefined;
     try {
-      localStorage.setItem(KEY_ITEMS, JSON.stringify(items));
+      localStorage.setItem(KEY_ITEMS, JSON.stringify(packItems(book.items)));
+      localStorage.setItem(KEY_BRAND_MONTHS, JSON.stringify(book.brandMonths));
       localStorage.setItem(KEY_META, JSON.stringify(meta));
     } catch {
-      error = "File loaded, but it is too large to save in this browser.";
+      localStorage.removeItem(KEY_ITEMS);
+      localStorage.removeItem(KEY_BRAND_MONTHS);
+      error = "File loaded, but it is too large to save in this browser: upload it again after a reload.";
     }
-    dataStore.set({ status: "ready", items, meta, error });
+    dataStore.set({ status: "ready", ...book, meta, error });
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     dataStore.set(previous.status === "ready" ? { ...previous, error } : { status: "empty", error });
@@ -134,12 +168,64 @@ export async function uploadExcel(file: File) {
 export function clearUpload() {
   localStorage.removeItem(KEY_ITEMS);
   localStorage.removeItem(KEY_META);
+  localStorage.removeItem(KEY_BRAND_MONTHS);
   dataStore.set(LOADING);
   void loadSaved();
 }
 
-export function useData(): DataState {
-  return useSyncExternalStore(dataStore.subscribe, dataStore.get, () => LOADING);
+/**
+ * The loaded data, ready to use: recent sales filled in for the multi-brand
+ * file (from the "data as of" date) and only the chosen brand's items.
+ * Pass allBrands for pages that must see every item (open orders).
+ */
+export function useData({ allBrands = false }: { allBrands?: boolean } = {}): DataState {
+  const raw = useSyncExternalStore(dataStore.subscribe, dataStore.get, () => LOADING);
+  const settings = useSettings();
+  const chosen = useBrand();
+  const dataDate = raw.status === "ready" ? resolveDataDate(settings, raw.meta.uploadDate) : null;
+  const all = useMemo(
+    () => (raw.status === "ready" && dataDate ? withRecentSales(raw.items, raw.brandMonths, isoToDate(dataDate)) : null),
+    [raw, dataDate],
+  );
+  const brands = useMemo(() => (all ? brandsOf(all) : []), [all]);
+  const brand = !allBrands && brands.includes(chosen) ? chosen : null;
+  return useMemo((): DataState => {
+    if (raw.status !== "ready") return raw;
+    if (!all) return { status: "loading" };
+    return {
+      status: "ready",
+      items: brand ? all.filter((i) => i.brand === brand) : all,
+      meta: raw.meta,
+      brands,
+      brandMonths: raw.brandMonths,
+      error: raw.error,
+    };
+  }, [raw, all, brand, brands]);
+}
+
+// ---------- chosen brand (all pages) ----------
+
+/** "" = all brands. */
+const brandStore = createStore<string>("", () => {
+  try {
+    brandStore.set(localStorage.getItem(KEY_BRAND) ?? "");
+  } catch {
+    // No storage: all brands.
+  }
+});
+
+export function setBrand(brand: string) {
+  brandStore.load();
+  brandStore.set(brand);
+  try {
+    localStorage.setItem(KEY_BRAND, brand);
+  } catch {
+    // Not saved: still applies until the page is reloaded.
+  }
+}
+
+export function useBrand(): string {
+  return useSyncExternalStore(brandStore.subscribe, brandStore.get, () => "");
 }
 
 // ---------- planning settings ----------

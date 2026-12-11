@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import BrandPicker from "./brand-picker";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -19,6 +20,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/sell-through" className="text-zinc-600 hover:text-violet-700">Sell-through</Link>
             <Link href="/items" className="text-zinc-600 hover:text-violet-700">All items</Link>
             <Link href="/settings" className="text-zinc-600 hover:text-violet-700">Settings</Link>
+            <BrandPicker />
           </div>
         </nav>
         {children}

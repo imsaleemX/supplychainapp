@@ -1,6 +1,7 @@
 // Collections (product lines): SKUs that belong to one line, such as all the
-// necklaces, rings and earrings of one design family. The Excel has no
-// collection column, so the line is read from the item name (owner's choice):
+// necklaces, rings and earrings of one design family. The multi-brand export
+// has a "VPN" column with the collection: that is used when it is filled in
+// (issue #34). Otherwise the line is read from the item name (owner's choice):
 //
 // 1. Look only at the words before the style code (" #…").
 // 2. Skip the words in front that are not a line name, for this vendor:
@@ -15,7 +16,13 @@
 // Items of the same vendor with the same line name are one collection.
 // Pure functions only, so they can be tested.
 
-type Named = { vendor: string; name: string };
+type Named = { vendor: string; name: string; collection?: string };
+
+/** The collection from the file's "VPN" column, or null when it is empty or "-". */
+export function fileCollection(item: { collection?: string }): string | null {
+  const c = (item.collection ?? "").replace(/\s+/g, " ").trim();
+  return c && /\p{L}|\d/u.test(c) ? c : null;
+}
 
 const wordsOf = (name: string) =>
   name
@@ -70,6 +77,8 @@ export function findCollections(items: Named[]): (item: Named) => Collection {
 
   const cache = new Map<string, Collection>();
   return (item) => {
+    const fromFile = fileCollection(item);
+    if (fromFile) return { key: `vpn|${fromFile.toLowerCase()}`, name: fromFile };
     const id = `${item.vendor}|${item.name}`;
     const hit = cache.get(id);
     if (hit) return hit;
@@ -114,7 +123,9 @@ export function groupRows<T extends Named>(list: T[], collectionOf: (item: T) =>
     if (members.length < 2) rows.push({ kind: "item", item });
     else if (!placed.has(c.key)) {
       placed.add(c.key);
-      rows.push({ kind: "group", key: c.key, name: c.name, vendor: item.vendor, members });
+      const vendors = new Set(members.map((m) => m.vendor));
+      const vendor = vendors.size === 1 ? item.vendor : `${vendors.size} vendors`;
+      rows.push({ kind: "group", key: c.key, name: c.name, vendor, members });
     }
   }
   return rows;

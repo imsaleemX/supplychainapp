@@ -1,0 +1,49 @@
+// Reads an uploaded workbook (issue #34): the item sheet (the first sheet with
+// a "Stock Value" column) and, when there is one, the brand × month sheet.
+// Pure function, so it can be tested; the browser reading lives in lib/store.ts.
+
+import { isItemSheet, rowsToItems, type Item } from "./cover.ts";
+import { parseBrandMonths, type BrandMonths } from "./recent-sales.ts";
+
+export type Workbook = { items: Item[]; brandMonths: BrandMonths | null };
+
+export function readWorkbook(sheets: { name: string; rows: unknown[][] }[]): Workbook {
+  const itemSheet = sheets.find((s) => isItemSheet(s.rows));
+  if (!itemSheet) throw new Error('Could not find a sheet with a "Stock Value" column.');
+  let brandMonths: BrandMonths | null = null;
+  for (const s of sheets) {
+    if (s === itemSheet) continue;
+    brandMonths = parseBrandMonths(s.rows);
+    if (brandMonths) break;
+  }
+  return { items: rowsToItems(itemSheet.rows), brandMonths };
+}
+
+/** The brands in the data, A→Z (items with no brand are left out). */
+export function brandsOf(items: Item[]): string[] {
+  return [...new Set(items.map((i) => i.brand ?? "").filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Items in a compact form for saving in the browser: the field names once, then
+ * one array of values per item. About half the size of plain JSON, so the
+ * multi-brand file (≈8,500 items) still fits in the browser's storage.
+ */
+export type PackedItems = { fields: string[]; rows: unknown[][] };
+
+export function packItems(items: Item[]): PackedItems {
+  const fields = [...new Set(items.flatMap((i) => Object.keys(i)))];
+  return { fields, rows: items.map((i) => fields.map((f) => (i as Record<string, unknown>)[f] ?? null)) };
+}
+
+export function unpackItems(saved: unknown): Item[] {
+  if (Array.isArray(saved)) return saved as Item[]; // saved by an older version
+  const p = saved as PackedItems;
+  return p.rows.map((row) => {
+    const item: Record<string, unknown> = {};
+    p.fields.forEach((f, i) => {
+      if (row[i] !== null && row[i] !== undefined) item[f] = row[i];
+    });
+    return item as Item;
+  });
+}

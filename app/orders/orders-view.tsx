@@ -21,7 +21,7 @@ export default function OrdersView() {
 
   // Open order lines that match no item in the latest upload: they don't count
   // as on order, so ordering again would be suggested. Shown as a warning.
-  const data = useData();
+  const data = useData({ allBrands: true });
   const unmatched = useMemo(
     () => (data.status === "ready" ? openOrdersFor(data.items, orders).unmatched : new Set<string>()),
     [data, orders],
