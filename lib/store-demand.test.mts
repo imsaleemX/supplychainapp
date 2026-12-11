@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { excess, parseDemand, storeLines, withRequest } from "./store-demand.ts";
+import { excess, parseDemand, storeLines, withoutRequests, withRequest } from "./store-demand.ts";
 import type { Item } from "./cover.ts";
 
 const item = (over: Partial<Item>): Item => ({
@@ -59,4 +59,31 @@ test("broken saved demand is ignored line by line", () => {
     "102": "junk",
   });
   assert.deepEqual(parsed, { "101": { requests: { C1: { qty: 3, note: "x", updatedAt: "t" } }, submittedAt: null } });
+});
+
+test("removing requests for items no longer in the file re-opens the demand", () => {
+  let all = withRequest({}, "101", "C1", 10, "", "2026-12-11T10:00:00Z");
+  all = withRequest(all, "101", "C2", 5, "", "2026-12-11T10:01:00Z");
+  all = { ...all, "101": { ...all["101"], submittedAt: "2026-12-11T11:00:00Z" } };
+  const after = withoutRequests(all, "101", ["C2", "C9"]);
+  assert.deepEqual(Object.keys(after["101"].requests), ["C1"]);
+  assert.equal(after["101"].submittedAt, null);
+  // Nothing to remove: unchanged.
+  assert.equal(withoutRequests(all, "101", ["C9"]), all);
+  assert.equal(withoutRequests(all, "999", ["C1"]), all);
+});
+
+test("yearly units, forecast and the estimated warehouse / stores stock split", () => {
+  // 2025: 400, 2026: 520 (+30%), stock 101, 70% in warehouses.
+  const [line] = storeLines([item({ qty23: 100, qty24: 200, qty25: 400, qty26: 520, stockQty: 101 })], { "Brand A": 0.5 }, yearEnd, 13, 0.7);
+  assert.deepEqual(line.allQty, [100, 200, 400, 520]);
+  // 2026 is scaled to a full year (about 520), growth repeats 2025 → 2026 (about +30%).
+  assert.ok(Math.abs(line.annual26 - 520) < 2);
+  assert.ok(Math.abs(line.growth - (line.annual26 / 400 - 1)) < 1e-9);
+  assert.ok(Math.abs(line.forecast27 - line.annual26 * (1 + line.growth)) < 1e-9);
+  assert.ok(Math.abs(line.weekly - line.forecast27 / 52) < 1e-9);
+  assert.equal(line.warehouseStock, 71);
+  assert.equal(line.storesStock, 30);
+  // Without stock shares there is no split.
+  assert.equal(storeLines([item({ qty26: 5, stockQty: 3 })], { "Brand A": 1 }, yearEnd, 13)[0].warehouseStock, null);
 });

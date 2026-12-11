@@ -38,6 +38,13 @@ export function readWorkbook(sheets: { name: string; rows: unknown[][] }[]): Wor
     storeBrandQty = parseStoreBrandQty(s.rows);
     if (storeBrandQty) break;
   }
+  // Keep only real stores from the store list, so a stray column (a total, a
+  // note) cannot be counted as a store and shrink every store's share.
+  if (storeBrandQty && stores.length) {
+    const known = new Set(stores.map((st) => st.code));
+    const kept = Object.fromEntries(Object.entries(storeBrandQty).filter(([code]) => known.has(code)));
+    storeBrandQty = Object.keys(kept).length ? kept : null;
+  }
   return { items: rowsToItems(itemSheet.rows), brandMonths, stores, storeBrandQty };
 }
 
