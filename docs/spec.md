@@ -152,14 +152,15 @@ All of these are editable in **Settings**.
   - This file has no "90 days" or "MTD" sales columns, so they are estimated for each item. The estimate is the item's COGS 26 × the share of its brand's 2026 units sold in the last 90 days, or this month, according to the brand × month sheet. A brand without a month pattern is assumed to sell evenly over the year.
   - When Unit Cost is "-", it is worked out as Stock Value ÷ STK Qty.
 - **Brand filter:** a Brand picker in the top bar narrows every page to one brand. Open orders always show every brand.
-- The file is read in the browser and kept in `localStorage`, in a compact form. Nothing is uploaded to a server until issue #38 (Supabase).
+- The file is read in the browser. On your own machine (issue #38, see [shared-database.md](shared-database.md)) it is saved in a shared SQLite database, `data/app.db`: a full copy for the commercial team and a copy without costs, sales values, GP or vendor names for store users. On Vercel there is no shared database (its disk is not kept), so the file is kept in each browser's `localStorage`, in a compact form, as before.
+- **Logins and roles (issue #38):** email and password, added with `npm run add-user`. **Commercial** sees every page and uploads the file; **store** users see only the Store demand page. The API routes in `app/api` check every request. Settings, open orders and order drafts are shared by the commercial team (last save wins).
 - The real company file is never committed. For local demos it lives in `public/demo/`, which git ignores.
 
 ## 8. Out of scope for this MVP
 
 - Finance & Shipping view: shipment arrival dates, cash-flow plan, shipment volume consolidation.
 - Vendor portal: vendors uploading invoices and packing lists.
-- Logins, multiple users, a shared database (Supabase).
+- Logins and the shared database on the live (Vercel) site: for now they run only on your own machine.
 - Sending orders to vendors by email or connecting to the ERP. The order is exported as an Excel file only.
 - Monthly or seasonal forecasting. Not possible until the export has monthly sales.
 - Minimum order quantity and carton rounding. Not in the data yet.

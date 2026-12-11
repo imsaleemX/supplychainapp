@@ -43,3 +43,6 @@ next-env.d.ts
 
 # real company Excel used for the local demo — never commit
 /public/demo/
+
+# local shared database (real company data, users and passwords) — never commit
+/data/

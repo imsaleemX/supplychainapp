@@ -3,7 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { resolveDataDate } from "@/lib/settings";
-import { clearUpload, isBuiltInData, SAMPLE_LABEL, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
+import { clearUpload, isBuiltInData, sharedEnabled, SAMPLE_LABEL, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
 import {
   isListView,
   LIST_VIEWS,
@@ -146,7 +146,7 @@ export default function ManagerHome() {
               }}
             />
           </label>
-          {data.status === "ready" && !isBuiltInData(data.meta.label) && (
+          {data.status === "ready" && !isBuiltInData(data.meta.label) && !sharedEnabled && (
             <button
               onClick={clearUpload}
               className="rounded-md border border-zinc-300 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-100"
