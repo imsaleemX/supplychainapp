@@ -5,7 +5,7 @@
 // estimated: the item's sales × the store's share of that brand's 2026 units
 // (from the "Monthly Unit brand wise Sales" sheet).
 
-import { annualise, covers, yearlyGrowth, type Item } from "./cover.ts";
+import { annualise, yearlyGrowth, type Item } from "./cover.ts";
 
 /** A request above suggested × this is flagged as excess (owner: "highlight over the suggested qty"; 20% leeway). */
 export const OVER_LIMIT = 1.2;
@@ -40,11 +40,10 @@ export type DemandLine = {
   warehouseStock: number | null;
   storesStock: number | null;
   /**
-   * Weeks of cover for the whole company (total stock): spot = at this
-   * month's pace, forward = at the last 90 days' pace. Null when nothing sold
-   * in that period. Only the weeks are shown to stores, never the values.
+   * Forward cover in weeks for the whole company: total stock ÷ the average
+   * units sold a week in 2026 so far (owner: from YTD sales qty and available
+   * stock, quantities only). Null when nothing sold in 2026.
    */
-  spotCover: number | null;
   forwardCover: number | null;
   /** System suggestion for this store for the order window. */
   suggested: number;
@@ -73,7 +72,6 @@ export function storeLines(
     const annual = annualise(Math.max(i.qty26, 0), dataDate);
     const growth = yearlyGrowth([i.qty23, i.qty24, i.qty25, annual]);
     const weekly = (annual * (1 + growth)) / 52;
-    const cover = covers(i, dataDate);
     lines.push({
       code: i.code,
       name: i.name,
@@ -94,12 +92,50 @@ export function storeLines(
       stock,
       warehouseStock: whShare === null ? null : Math.round(stock * whShare),
       storesStock: whShare === null ? null : stock - Math.round(stock * whShare),
-      spotCover: cover.spot,
-      forwardCover: cover.forward,
+      forwardCover: annual > 0 ? stock / (annual / 52) : null,
       suggested: Math.max(0, Math.round(weekly * share * windowWeeks)),
     });
   }
   return lines.sort((a, b) => b.suggested - a.suggested || b.myQty26 - a.myQty26 || a.name.localeCompare(b.name));
+}
+
+// ---------- column filters on the store table ----------
+
+export type StockPreset = "all" | "in" | "out" | "low";
+export type ColumnFilters = {
+  /** Part of the item name, code or collection ("" = any). */
+  item: string;
+  /** Vendors to show (null = all vendors). */
+  vendors: string[] | null;
+  /** Total stock: a quick choice, and an optional min / max (units). */
+  stock: StockPreset;
+  stockMin: number | null;
+  stockMax: number | null;
+};
+export const NO_FILTERS: ColumnFilters = { item: "", vendors: null, stock: "all", stockMin: null, stockMax: null };
+/** Forward cover under this many weeks counts as low (shown in red). */
+export const LOW_COVER_WEEKS = 4;
+
+export const filtersOn = (f: ColumnFilters) => ({
+  item: f.item.trim() !== "",
+  vendor: f.vendors !== null,
+  stock: f.stock !== "all" || f.stockMin !== null || f.stockMax !== null,
+});
+
+/** Keeps the lines that pass every column filter, in the same order. */
+export function filterLines(lines: DemandLine[], f: ColumnFilters): DemandLine[] {
+  const q = f.item.trim().toLowerCase();
+  const vendors = f.vendors ? new Set(f.vendors) : null;
+  return lines.filter((l) => {
+    if (q && !`${l.name} ${l.code} ${l.collection}`.toLowerCase().includes(q)) return false;
+    if (vendors && !vendors.has(l.vendor)) return false;
+    if (f.stock === "in" && l.stock <= 0) return false;
+    if (f.stock === "out" && l.stock > 0) return false;
+    if (f.stock === "low" && !(l.forwardCover !== null && l.forwardCover < LOW_COVER_WEEKS)) return false;
+    if (f.stockMin !== null && l.stock < f.stockMin) return false;
+    if (f.stockMax !== null && l.stock > f.stockMax) return false;
+    return true;
+  });
 }
 
 // ---------- sorting the store table ----------
@@ -115,7 +151,6 @@ export type SortKey =
   | "warehouseStock"
   | "storesStock"
   | "stock"
-  | "spotCover"
   | "forwardCover"
   | "suggested"
   | "requested";

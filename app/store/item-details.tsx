@@ -192,8 +192,7 @@ export default function ItemDetails({
             <Fact label="Warehouse (est.)" value={l.warehouseStock === null ? "–" : num(l.warehouseStock)} />
             <Fact label="Stores (est.)" value={l.storesStock === null ? "–" : num(l.storesStock)} />
             <Fact label="Total" value={num(l.stock)} warn={l.stock <= 0} />
-            <Fact label="Spot cover" value={coverText(l.spotCover)} hint="at this month's pace" warn={l.spotCover !== null && l.spotCover < 4} />
-            <Fact label="Forward cover" value={coverText(l.forwardCover)} hint="at the last 90 days' pace" warn={l.forwardCover !== null && l.forwardCover < 4} />
+            <Fact label="Forward cover" value={coverText(l.forwardCover)} hint="stock ÷ 2026 weekly sales" warn={l.forwardCover !== null && l.forwardCover < 4} />
           </dl>
           <p className="mt-1 text-xs text-zinc-500">
             The file has one stock total per item. It is split by the warehouses&apos; share of all stock in the store list, which is a share
