@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Item } from "./cover.ts";
-import { brandHistory, brandMonthTable, fullMonths, mainVendors, monthlyPlan, peaksByDate, segmentMix, storeRows } from "./overview.ts";
+import { brandHistory, brandMonthTable, fullMonths, mainVendors, segmentMix, storeRows } from "./overview.ts";
 import type { BrandMonths } from "./recent-sales.ts";
 
 // Data as of 10 Dec 2026: December is 10 of 31 days.
@@ -52,39 +52,6 @@ test("brand history adds up each year and each item's own 2027 forecast", () => 
   assert.equal(a.items, 2);
   // A1 doubles (+100%, the cap); A2 is flat.
   assert.ok(Math.abs(a.forecast27 - (a.full26 * 200 / 230) * 2 - (a.full26 * 30 / 230)) < 1e-6);
-});
-
-test("2027 months follow the 2026 pattern; peaks need more stock and get an order-by date", () => {
-  // Brand A sells 10 a month, but 40 in May; 2027 forecast 1,200 units.
-  const bm: BrandMonths = { "Brand A": months([10, 10, 10, 10, 40, 10, 10, 10, 10, 10, 10, 10 * 10 / 31]) };
-  const history = [{ brand: "Brand A", y23: 0, y24: 0, y25: 0, ytd26: 0, full26: 0, forecast27: 1200, items: 1 }];
-  const [plan] = monthlyPlan(bm, history, dataDate, { "Brand A": 10 });
-  assert.equal(plan.average, 100);
-  const total = plan.months.reduce((a, m) => a + m.units, 0);
-  assert.ok(Math.abs(total - 1200) < 1e-6); // the months add up to the year
-  const may = plan.months[4];
-  assert.ok(Math.abs(may.units - 1200 * 40 / 150) < 1e-6); // 320
-  assert.equal(may.peak, true);
-  assert.ok(Math.abs(may.extra - 220) < 1e-6);
-  // 1 May 2027 minus 10 weeks = 20 Feb 2027.
-  assert.equal(may.orderBy.toISOString().slice(0, 10), "2027-02-20");
-  assert.equal(plan.months[0].peak, false);
-  assert.equal(plan.months[11].estimated, true); // December 2026 was scaled up
-  assert.deepEqual(peaksByDate([plan]).map((p) => p.month), [4]);
-  assert.deepEqual(peaksByDate([plan], 500), []); // +220 is below a 500-unit minimum
-  // No forecast or no monthly sales: no plan.
-  assert.equal(monthlyPlan(bm, [{ ...history[0], forecast27: 0 }], dataDate, {}).length, 0);
-});
-
-test("with a mid-year data date, months not reached yet count as an average month (est.), not zero", () => {
-  // Data as of 30 June: Jan–Jun known (10 a month), Jul–Dec not yet. 2027 forecast 1,200.
-  const bm: BrandMonths = { "Brand A": months([10, 10, 10, 10, 10, 10, 0, 0, 0, 0, 0, 0]) };
-  const history = [{ brand: "Brand A", y23: 0, y24: 0, y25: 0, ytd26: 60, full26: 120, forecast27: 1200, items: 1 }];
-  const [plan] = monthlyPlan(bm, history, new Date(Date.UTC(2026, 5, 30)), {});
-  for (const m of plan.months) assert.ok(Math.abs(m.units - 100) < 1e-9);
-  assert.equal(plan.months.some((m) => m.peak), false); // no false peaks in Jan–Jun
-  assert.equal(plan.months[6].estimated, true);
-  assert.equal(plan.months[0].estimated, false);
 });
 
 test("a brand's main vendor is the one with the most 2026 units", () => {

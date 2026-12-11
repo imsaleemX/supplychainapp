@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { COUNTRIES, DEFAULT_LEAD_TIMES, FALLBACK_COUNTRY, resolveDataDate, type Country } from "@/lib/settings";
 import { resetSettings, sharedEnabled, updateSettings, useData, useOrders, useSettings } from "@/lib/store";
+import { DEFAULT_HOLY_DATES } from "@/lib/seasons";
 import { openOrdersFor, summariseVendors } from "@/lib/vendors";
 
 const compact = (n: number) =>
@@ -149,6 +150,80 @@ export default function SettingsView() {
             China 19 = PI 2 + production 10 + transit 6 + port 1. India/Turkey 17 = transit 4. Vendors with no
             country use the {FALLBACK_COUNTRY} lead time.
           </p>
+        </section>
+
+        {/* Overview forecast: growth and Ramadan / Hajj dates */}
+        <section className="rounded-lg border border-zinc-200 bg-white p-4 lg:col-span-2">
+          <h2 className="text-sm font-semibold text-zinc-900">Overview forecast: growth, Ramadan and Hajj</h2>
+          <p className="mt-1 text-xs text-zinc-500">
+            The Overview&apos;s 2027 forecast = 2026&apos;s full-year pace × (1 + growth), spread around the seasons: 2 months before Ramadan + Ramadan, and 45 days
+            before Hajj + the Hajj days (8–13 Dhul Hijjah). The dates are the expected Umm al-Qura dates: correct them when the moon sighting is announced.
+          </p>
+          <div className="mt-3 grid gap-4 text-sm sm:grid-cols-[160px_1fr]">
+            <label className="block">
+              <span className="font-medium text-zinc-800">2027 growth %</span>
+              <input
+                type="number"
+                min={-50}
+                max={100}
+                value={settings.growthPct}
+                onChange={(e) => {
+                  const v = Math.round(Number(e.target.value));
+                  if (Number.isFinite(v)) updateSettings((s) => ({ ...s, growthPct: Math.max(-50, Math.min(100, v)) }));
+                }}
+                className="mt-1 w-full rounded-md border border-zinc-300 px-2 py-1.5"
+              />
+              <span className="mt-1 block text-xs text-zinc-500">−50 to 100; 0 = same as 2026</span>
+            </label>
+            <div className="overflow-x-auto">
+              <table className="text-sm">
+                <thead className="text-left text-xs text-zinc-500">
+                  <tr>
+                    <th className="pr-3 font-medium">Year</th>
+                    <th className="pr-3 font-medium">Ramadan starts</th>
+                    <th className="pr-3 font-medium">Ramadan ends</th>
+                    <th className="pr-3 font-medium">Hajj starts (8 DH)</th>
+                    <th className="pr-3 font-medium">Hajj ends (13 DH)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.keys(DEFAULT_HOLY_DATES.ramadan).map((year) => (
+                    <tr key={year}>
+                      <td className="pr-3 font-medium text-zinc-700">{year}</td>
+                      {(["ramadan", "hajj"] as const).flatMap((kind) =>
+                        (["start", "end"] as const).map((edge) => (
+                          <td key={`${kind}-${edge}`} className="py-1 pr-3">
+                            <input
+                              type="date"
+                              aria-label={`${kind === "ramadan" ? "Ramadan" : "Hajj"} ${year} ${edge}`}
+                              value={settings.holyDates[kind][year]?.[edge] ?? ""}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                if (!v) return;
+                                updateSettings((s) => {
+                                  const period = { ...s.holyDates[kind][year], [edge]: v };
+                                  // Keep start on or before end.
+                                  if (period.start > period.end) return s;
+                                  return { ...s, holyDates: { ...s.holyDates, [kind]: { ...s.holyDates[kind], [year]: period } } };
+                                });
+                              }}
+                              className="rounded-md border border-zinc-300 px-2 py-1"
+                            />
+                          </td>
+                        )),
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <button
+                onClick={() => updateSettings((s) => ({ ...s, holyDates: DEFAULT_HOLY_DATES }))}
+                className="mt-2 text-xs text-violet-700 hover:underline"
+              >
+                Reset to the expected dates
+              </button>
+            </div>
+          </div>
         </section>
       </div>
 

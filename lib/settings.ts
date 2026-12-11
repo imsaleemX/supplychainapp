@@ -3,6 +3,7 @@
 // can be tested; saving in the browser lives in lib/store.ts.
 
 import { DEFAULT_PLAN_SETTINGS, type PlanSettings } from "./cover.ts";
+import { DEFAULT_HOLY_DATES, parseHolyDates, type HolyDates } from "./seasons.ts";
 
 export const COUNTRIES = ["China", "India", "Turkey", "Local", "Other"] as const;
 export type Country = (typeof COUNTRIES)[number];
@@ -31,6 +32,10 @@ export type AppSettings = {
   markdownPct: number;
   /** "Data as of" date as YYYY-MM-DD, or null to use the upload date. */
   dataDate: string | null;
+  /** Growth for the Overview's 2027 forecast, in percent (−50 … 100; default 0 = same as 2026). */
+  growthPct: number;
+  /** Ramadan and Hajj dates per year, for the season forecast on the Overview. */
+  holyDates: HolyDates;
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -41,6 +46,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   otbWeeks: 26,
   markdownPct: 10,
   dataDate: null,
+  growthPct: 0,
+  holyDates: DEFAULT_HOLY_DATES,
 };
 
 const isCountry = (c: unknown): c is Country => COUNTRIES.includes(c as Country);
@@ -69,6 +76,9 @@ export function parseSettings(raw: unknown): AppSettings {
     markdownPct:
       typeof r.markdownPct === "number" && r.markdownPct >= 0 && r.markdownPct <= 90 ? r.markdownPct : DEFAULT_APP_SETTINGS.markdownPct,
     dataDate: isIsoDate(r.dataDate) ? r.dataDate : null,
+    growthPct:
+      typeof r.growthPct === "number" && Number.isFinite(r.growthPct) && r.growthPct >= -50 && r.growthPct <= 100 ? r.growthPct : DEFAULT_APP_SETTINGS.growthPct,
+    holyDates: parseHolyDates(r.holyDates),
   };
 }
 

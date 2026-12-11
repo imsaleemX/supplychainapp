@@ -1,8 +1,8 @@
 "use client";
 
 // Commercial overview (issue #35): the whole picture on one page.
-// Brands by month (2026), brand history and 2027 forecast, which months of
-// 2027 need more stock, and stores (by type, by month, by brand).
+// Brands by month (2026), brand history and 2027 forecast, the 2027 plan
+// around Ramadan and Hajj (owner: 2026 only, no older years), and stores.
 // Every block can be clicked to go to the items or the store behind it.
 
 import { useRouter } from "next/navigation";
@@ -14,14 +14,14 @@ import {
   mainVendors,
   MIN_PEAK_UNITS,
   MONTH_NAMES,
-  monthlyPlan,
   PEAK_RATIO,
-  peaksByDate,
   segmentMix,
   storeRows,
   type Metric,
 } from "@/lib/overview";
+import { seasonalPlan, seasonsOf, type SeasonKind } from "@/lib/seasons";
 import { isoToDate, leadTimeFor, resolveDataDate } from "@/lib/settings";
+import Link from "next/link";
 import { chooseStore, setBrand, useData, useSettings, useToday } from "@/lib/store";
 
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
@@ -60,16 +60,53 @@ export default function OverviewView() {
     const iso = resolveDataDate(settings, ready.meta.uploadDate);
     if (!iso) return null;
     const date = isoToDate(iso);
-    const history = brandHistory(ready.items, date);
+    // 2027 = 2026's full-year pace × (1 + the growth % set in Settings). Older years are not used.
+    const growth = settings.growthPct / 100;
+    const history = brandHistory(ready.items, date).map((h) => ({ ...h, forecast27: h.full26 * (1 + growth) }));
     const vendors = mainVendors(ready.items);
     const lead = Object.fromEntries(Object.entries(vendors).map(([b, v]) => [b, leadTimeFor(v, settings).weeks]));
-    const plans = ready.brandMonths ? monthlyPlan(ready.brandMonths, history, date, lead) : [];
+    const seasons = seasonsOf(settings.holyDates);
+    const plans = Object.entries(ready.brandMonths ?? {}).flatMap(([brand, list]) => {
+      const forecast27 = history.find((h) => h.brand === brand)?.forecast27 ?? 0;
+      const qty = Array(12).fill(0);
+      for (const m of list) if (m.month >= 1 && m.month <= 12) qty[m.month - 1] = m.qty;
+      if (forecast27 <= 0 || qty.every((v) => v <= 0)) return [];
+      const plan = seasonalPlan(qty, forecast27, date, seasons, lead[brand] ?? 0);
+      const average = forecast27 / 12;
+      return [
+        {
+          brand,
+          forecast27,
+          average,
+          leadTimeWeeks: plan.leadTimeWeeks,
+          lift: plan.lift,
+          seasons: plan.seasons,
+          months: plan.months.map((units, month) => ({ month, units, peak: units > average * PEAK_RATIO, extra: Math.max(0, units - average) })),
+        },
+      ];
+    });
+    plans.sort((a, b) => b.forecast27 - a.forecast27);
+    // Each brand's seasons with extra units worth planning for, soonest order-by date first.
+    const peaks = plans
+      .flatMap((p) => p.seasons.filter((s) => s.extra >= MIN_PEAK_UNITS).map((s) => ({ ...s, brand: p.brand, leadTimeWeeks: p.leadTimeWeeks })))
+      .sort((a, b) => a.orderBy.getTime() - b.orderBy.getTime() || b.extra - a.extra);
+    // Which 2027 months a season touches, for the month headers.
+    const year = date.getUTCFullYear() + 1;
+    const monthSeasons = MONTH_NAMES.map((_, m) => {
+      const from = Date.UTC(year, m, 1);
+      const to = Date.UTC(year, m + 1, 0);
+      return [...new Set(seasons.filter((s) => s.start.getTime() <= to && s.end.getTime() >= from).map((s) => s.kind))];
+    });
+    const seasons27 = seasons.filter((s) => s.end.getTime() >= Date.UTC(year, 0, 1) && s.start.getTime() <= Date.UTC(year, 11, 31));
     return {
       date,
       history,
       vendors,
       plans,
-      peaks: peaksByDate(plans),
+      peaks,
+      monthSeasons,
+      seasons27,
+      growth,
       table: ready.brandMonths ? brandMonthTable(ready.brandMonths, metric, date) : null,
       units: ready.brandMonths ? brandMonthTable(ready.brandMonths, "qty", date) : null,
       stores: ready.storeBrandQty ? storeRows(ready.stores, ready.storeBrandQty, ready.storeMonths, date) : [],
@@ -80,7 +117,9 @@ export default function OverviewView() {
   if (data.status === "loading") return <Page>Loading…</Page>;
   if (!ready || !view) return <Page>No data loaded yet. Upload the Excel file on the Vendors page first.</Page>;
 
-  const { date, history, vendors, plans, peaks, table, units, stores, mix } = view;
+  const { date, history, vendors, plans, peaks, monthSeasons, seasons27, growth, table, units, stores, mix } = view;
+  const seasonName = (kind: SeasonKind, year: number) => `${kind === "ramadan" ? "Ramadan" : "Hajj"} ${year} season`;
+  const range = (a: Date, b: Date) => `${shortDate(a)} – ${shortDate(b)}`;
   // Brands in the item list can be opened in All items; a brand only in the month sheet has no items to show.
   const itemBrands = new Set(history.map((h) => h.brand));
   const openBrand = (b: string) => {
@@ -124,7 +163,7 @@ export default function OverviewView() {
         <Tile
           label="2027 forecast"
           value={`${num(forecast27)} units`}
-          sub={full26 > 0 ? `${pct(forecast27 / full26 - 1)} on 2026 · each item's own trend` : "each item's own trend"}
+          sub={`2026 pace ${pct(growth)} (growth set in Settings) · 2026 only`}
           tone="text-emerald-700"
           onClick={() => goTo("history")}
         />
@@ -141,9 +180,9 @@ export default function OverviewView() {
         />
         {overdue.length > 0 ? (
           <Tile
-            label="Peaks to order now"
+            label="Seasons to order now"
             value={`${overdue.length} late`}
-            sub={`their order-by date has passed${nextPeak ? ` · next: ${shortDate(nextPeak.orderBy)}, ${nextPeak.brand} for ${MONTH_NAMES[nextPeak.month]}` : ""}`}
+            sub={`their order-by date has passed${nextPeak ? ` · next: ${shortDate(nextPeak.orderBy)}, ${nextPeak.brand}, ${seasonName(nextPeak.kind, nextPeak.year)}` : ""}`}
             tone="text-red-700"
             onClick={() => goTo("plan")}
           />
@@ -151,7 +190,7 @@ export default function OverviewView() {
           <Tile
             label="Next order-by date"
             value={nextPeak ? shortDate(nextPeak.orderBy) : "–"}
-            sub={nextPeak ? `${nextPeak.brand} for ${MONTH_NAMES[nextPeak.month]} 2027 (+${num(nextPeak.extra)} units)` : "no peak months found"}
+            sub={nextPeak ? `${nextPeak.brand}, ${seasonName(nextPeak.kind, nextPeak.year)} (+${num(nextPeak.extra)} units)` : "no season stands out"}
             onClick={() => goTo("plan")}
           />
         )}
@@ -242,7 +281,10 @@ export default function OverviewView() {
 
       {/* 2. Brand history and forecast */}
       <section id="overview-history" className="mt-8 scroll-mt-4 rounded-lg border border-zinc-200 bg-white">
-        <SectionHead title="Brand history and 2027 forecast (units)" note="2026 full year = sold so far, scaled up. 2027 = each item's 2026 pace × its own last year's growth, added up. Click a brand to see its items." />
+        <SectionHead
+          title="Brand history and 2027 forecast (units)"
+          note={`2026 full year = sold so far, scaled up. 2027 = 2026 full year × (1 ${growth >= 0 ? "+" : "−"} ${Math.abs(Math.round(growth * 100))}%), the growth set in Settings. 2023–2025 are shown for reference only and are not used. Click a brand to see its items.`}
+        />
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-zinc-50 text-xs text-zinc-500">
@@ -253,7 +295,7 @@ export default function OverviewView() {
                 <th className="px-3 py-2 text-right">2025</th>
                 <th className="px-3 py-2 text-right">2026 so far</th>
                 <th className="px-3 py-2 text-right">2026 full year (est.)</th>
-                <th className="px-3 py-2 text-right">2027 forecast</th>
+                <th className="px-3 py-2 text-right">2027 forecast (2026 × growth)</th>
                 <th className="px-3 py-2 text-right">2027 vs 2026</th>
                 <th className="px-3 py-2 text-left">Trend</th>
               </tr>
@@ -298,9 +340,26 @@ export default function OverviewView() {
       {/* 3. Which months need more stock */}
       <section id="overview-plan" className="mt-8 scroll-mt-4 rounded-lg border border-zinc-200 bg-white">
         <SectionHead
-          title="2027: which months need more stock (units)"
-          note={`Each brand's 2027 forecast spread over the months like 2026. Amber = more than ${Math.round((PEAK_RATIO - 1) * 100)}% above an average month: plan extra stock and order by the date shown (start of the month minus the main vendor's lead time). * = based on a month that was not over yet. The pattern comes from 2026 only; earlier years' monthly figures would make it more reliable.`}
-        />
+          title="2027 around Ramadan and Hajj (units)"
+          note={`Seasons: 2 months before Ramadan + Ramadan, and 45 days before Hajj + the Hajj days. Each brand's 2027 forecast is spread over the days of 2027: a season day sells as much more as it did in 2026, a normal day as a normal 2026 day. Amber = a month more than ${Math.round((PEAK_RATIO - 1) * 100)}% above an average month. Order-by = season start minus the main vendor's lead time.`}
+        >
+          <Link href="/settings" className="whitespace-nowrap text-xs text-violet-700 hover:underline">
+            Change dates or growth in Settings
+          </Link>
+        </SectionHead>
+        {seasons27.length > 0 && (
+          <div className="flex flex-wrap gap-2 px-4 pt-4 text-xs">
+            {seasons27.map((s) => (
+              <span
+                key={`${s.kind}-${s.year}`}
+                className={`rounded-full px-2.5 py-1 ${s.kind === "ramadan" ? "bg-emerald-100 text-emerald-900" : "bg-sky-100 text-sky-900"}`}
+                title={`${s.kind === "ramadan" ? "Ramadan" : "Hajj days"} ${range(s.holy.start, s.holy.end)}`}
+              >
+                <span className="font-semibold">{seasonName(s.kind, s.year)}</span> {range(s.start, s.end)}
+              </span>
+            ))}
+          </div>
+        )}
         {plans.length ? (
           <div className="grid gap-6 p-4 xl:grid-cols-[1fr_380px]">
             <div className="overflow-x-auto">
@@ -308,12 +367,23 @@ export default function OverviewView() {
                 <thead className="text-xs text-zinc-500">
                   <tr>
                     <th className="px-2 py-2 text-left">Brand</th>
-                    {MONTH_NAMES.map((m) => (
-                      <th key={m} className="px-1 py-2 text-right">
+                    {MONTH_NAMES.map((m, i) => (
+                      <th key={m} className="px-1 py-2 text-right align-bottom">
+                        <span className="flex justify-end gap-0.5">
+                          {monthSeasons[i].map((k) => (
+                            <span
+                              key={k}
+                              title={k === "ramadan" ? "Ramadan season" : "Hajj season"}
+                              className={`rounded px-1 text-[10px] font-semibold ${k === "ramadan" ? "bg-emerald-100 text-emerald-900" : "bg-sky-100 text-sky-900"}`}
+                            >
+                              {k === "ramadan" ? "R" : "H"}
+                            </span>
+                          ))}
+                        </span>
                         {m}
                       </th>
                     ))}
-                    <th className="px-2 py-2 text-right">Avg month</th>
+                    <th className="px-2 py-2 text-right align-bottom">Avg month</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -328,15 +398,16 @@ export default function OverviewView() {
                         <td key={m.month} className="p-0.5">
                           <button
                             onClick={() => openBrand(p.brand)}
-                            title={`${p.brand}, ${MONTH_NAMES[m.month]} 2027: ${num(m.units)} units${m.estimated ? " (est.: based on a part month)" : ""}${m.peak ? ` (+${num(m.extra)} over an average month; order by ${shortDate(m.orderBy)})` : ""}. Click for its items.`}
+                            title={`${p.brand}, ${MONTH_NAMES[m.month]} 2027: ${num(m.units)} units${m.peak ? ` (+${num(m.extra)} over an average month)` : ""}. Click for its items.`}
                             className={`w-full rounded px-1 py-1 text-right text-xs tabular-nums transition hover:ring-2 hover:ring-violet-400 ${m.peak ? "bg-amber-200 font-semibold text-amber-950" : "bg-zinc-50 text-zinc-600"}`}
                           >
                             {compact(m.units)}
-                            {m.estimated && <span className="ml-0.5 opacity-70">*</span>}
                           </button>
                         </td>
                       ))}
-                      <td className="px-2 py-1.5 text-right text-xs tabular-nums text-zinc-500">{compact(p.average)}</td>
+                      <td className="px-2 py-1.5 text-right text-xs tabular-nums text-zinc-500" title={`Ramadan season ×${p.lift.ramadan.toFixed(2)}, Hajj season ×${p.lift.hajj.toFixed(2)} a normal day (2026)`}>
+                        {compact(p.average)}
+                      </td>
                     </tr>
                   ))}
                   <tr className="border-t-2 border-zinc-200 font-semibold">
@@ -358,30 +429,33 @@ export default function OverviewView() {
               )}
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-zinc-900">Order-by dates for the peaks</h3>
-              <p className="text-xs text-zinc-500">Peaks of {MIN_PEAK_UNITS}+ extra units. &quot;Order now&quot; = the date has passed for that lead time.</p>
+              <h3 className="text-sm font-semibold text-zinc-900">Order-by dates for the seasons</h3>
+              <p className="text-xs text-zinc-500">
+                Seasons with {MIN_PEAK_UNITS}+ extra units for a brand. &quot;Order now&quot; = the date has passed for that lead time.
+              </p>
               <ol className="mt-2 max-h-[28rem] divide-y divide-zinc-100 overflow-y-auto rounded-lg border border-zinc-200">
                 {peaks.map((p) => {
                   const late = p.orderBy < now;
                   return (
-                    <li key={`${p.brand}-${p.month}`}>
+                    <li key={`${p.brand}-${p.kind}-${p.year}`}>
                       <button onClick={() => openBrand(p.brand)} className="w-full px-3 py-2 text-left text-sm hover:bg-violet-50" title={`Show ${p.brand}'s items`}>
                         <div className="flex items-baseline justify-between gap-2">
                           <span className="font-medium text-zinc-900">
-                            {p.brand} · {MONTH_NAMES[p.month]} 2027
+                            {p.brand} · {seasonName(p.kind, p.year)}
                           </span>
                           <span className={`whitespace-nowrap text-xs font-semibold ${late ? "text-red-700" : "text-zinc-700"}`}>
                             {late ? "Order now" : `by ${shortDate(p.orderBy)}`}
                           </span>
                         </div>
                         <div className="text-xs text-zinc-500">
-                          {num(p.units)} units, +{num(p.extra)} over an average month{p.estimated ? " (est.)" : ""} · {vendors[p.brand]}, {p.leadTimeWeeks} wks lead time
+                          {range(p.start, p.end)}: {num(p.units)} units, +{num(p.extra)} over normal days (×{p.lift.toFixed(1)} a day) · {vendors[p.brand]},{" "}
+                          {p.leadTimeWeeks} wks lead time
                         </div>
                       </button>
                     </li>
                   );
                 })}
-                {!peaks.length && <li className="px-3 py-2 text-sm text-zinc-500">No month stands out: sales are even through the year.</li>}
+                {!peaks.length && <li className="px-3 py-2 text-sm text-zinc-500">No season stands out: in 2026 these brands sold about the same in and out of the seasons.</li>}
               </ol>
             </div>
           </div>
