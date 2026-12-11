@@ -1,17 +1,16 @@
-// Commercial overview (issue #35): brands by month, brand history, stores,
-// and which months of 2027 need more stock. Pure functions, so they can be
-// tested; the page is app/overview/page.tsx.
+// Commercial overview (issue #35): brands by month, brand history and stores.
+// Pure functions, so they can be tested; the page is app/overview/page.tsx.
+// The 2027 plan around Ramadan and Hajj is in lib/seasons.ts.
 //
-// The file has monthly figures for 2026 only, so the 2027 month pattern is
-// 2026's. The data date's month is partial (e.g. 1–10 Dec) and is scaled up to
-// a full month, marked as an estimate.
+// The data date's month is partial (e.g. 1–10 Dec) and is scaled up to a
+// full month, marked as an estimate.
 
 import { annualise, yearlyGrowth, type Item } from "./cover.ts";
 import type { BrandMonths } from "./recent-sales.ts";
 import type { Store, StoreBrandQty, StoreMonths } from "./stores.ts";
 
 export const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** A 2027 month more than this × the brand's average month is a peak. */
+/** A 2027 month more than this × the brand's average month is shown as a busy month. */
 export const PEAK_RATIO = 1.2;
 
 /**
@@ -102,82 +101,10 @@ export function brandHistory(items: Item[], dataDate: Date): BrandHistory[] {
 }
 
 // ---------- which months of 2027 need more stock ----------
+// The 2027 plan itself is built around Ramadan and Hajj in lib/seasons.ts.
 
-export type MonthPlan = {
-  /** 0 = January. */
-  month: number;
-  /** Forecast units for this month of 2027. */
-  units: number;
-  peak: boolean;
-  /** Units above an average month (0 when not a peak). */
-  extra: number;
-  /** Last day to order for stock to arrive by the start of the month. */
-  orderBy: Date;
-  /** The 2026 month behind it was not over yet (scaled up), so this is less certain. */
-  estimated: boolean;
-};
-export type BrandPlan = { brand: string; forecast27: number; average: number; leadTimeWeeks: number; months: MonthPlan[] };
-
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-
-/**
- * Spreads each brand's 2027 forecast over the months using its 2026 month
- * pattern (units, with the partial month scaled up). Months more than
- * PEAK_RATIO × an average month are peaks; their order-by date is the first
- * of the month minus the brand's lead time. Brands without monthly data are
- * left out.
- */
-export function monthlyPlan(
-  brandMonths: BrandMonths,
-  history: BrandHistory[],
-  dataDate: Date,
-  leadTimeWeeks: Record<string, number>,
-): BrandPlan[] {
-  const forecast = new Map(history.map((h) => [h.brand, h.forecast27]));
-  const year = dataDate.getUTCFullYear() + 1;
-  const plans: BrandPlan[] = [];
-  for (const row of brandMonthTable(brandMonths, "qty", dataDate).rows) {
-    const total27 = forecast.get(row.brand) ?? 0;
-    // Months not reached yet in 2026 (data date before December) count as an
-    // average known month, so the year is not squeezed into the months so far.
-    const seen = row.months.filter((v): v is number => v !== null);
-    const knownAverage = seen.length ? seen.reduce((a, v) => a + v, 0) / seen.length : 0;
-    const known = row.months.map((v) => v ?? knownAverage);
-    const sum = known.reduce((a, v) => a + v, 0);
-    if (sum <= 0 || total27 <= 0) continue;
-    const average = total27 / 12;
-    const lead = leadTimeWeeks[row.brand] ?? 0;
-    plans.push({
-      brand: row.brand,
-      forecast27: total27,
-      average,
-      leadTimeWeeks: lead,
-      months: known.map((v, m) => {
-        const units = (total27 * v) / sum;
-        const peak = units > average * PEAK_RATIO;
-        return {
-          month: m,
-          units,
-          peak,
-          extra: peak ? units - average : 0,
-          orderBy: new Date(Date.UTC(year, m, 1) - lead * WEEK_MS),
-          estimated: row.estimated[m] || row.months[m] === null,
-        };
-      }),
-    });
-  }
-  return plans.sort((a, b) => b.forecast27 - a.forecast27);
-}
-
-/** Peaks smaller than this many extra units are left out of the order-by list (too small to plan for). */
+/** Seasons smaller than this many extra units are left out of the order-by list (too small to plan for). */
 export const MIN_PEAK_UNITS = 100;
-
-/** Every peak month of every brand worth planning for, soonest order-by date first. */
-export function peaksByDate(plans: BrandPlan[], minExtra = MIN_PEAK_UNITS): (MonthPlan & { brand: string; leadTimeWeeks: number })[] {
-  return plans
-    .flatMap((p) => p.months.filter((m) => m.peak && m.extra >= minExtra).map((m) => ({ ...m, brand: p.brand, leadTimeWeeks: p.leadTimeWeeks })))
-    .sort((a, b) => a.orderBy.getTime() - b.orderBy.getTime() || b.extra - a.extra);
-}
 
 /** Each brand's main vendor (most 2026 units), whose lead time is used for its order-by dates. */
 export function mainVendors(items: Item[]): Record<string, string> {
