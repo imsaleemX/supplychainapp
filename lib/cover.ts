@@ -21,6 +21,26 @@ export type Item = {
   stockValue: number;
   salesCostMtd: number;
   salesCost90: number;
+  // ---- Columns of the multi-brand export (issue #34); missing in older files. ----
+  brand?: string;
+  /** Collection (the "VPN" column). "-" or empty when the item has none. */
+  collection?: string;
+  itemGroup?: string;
+  department?: string;
+  itemClass?: string;
+  /** Gross profit % in 2026 (0.68 = 68%), incl. vendor funding. */
+  gpPct?: number;
+  /** Cost of the units sold in 2026 so far. */
+  cogs26?: number;
+  purchaseQty26?: number;
+  purchaseValue26?: number;
+  purchaseQty25?: number;
+  /**
+   * True when the file has no "90 days" / "MTD" sales columns: those two are
+   * then estimated from the 2026 cost of sales and the brand's month pattern
+   * (lib/recent-sales.ts) before the item is used.
+   */
+  recentSalesEstimated?: boolean;
 };
 
 export type Settings = {
@@ -359,23 +379,34 @@ const norm = (s: unknown) =>
     .replace(/[^a-z0-9]/g, "");
 
 // Possible header names for each field (compared without spaces/punctuation).
-const HEADERS: Record<keyof Item, string[]> = {
+type Column = Exclude<keyof Item, "recentSalesEstimated">;
+const HEADERS: Record<Column, string[]> = {
   code: ["itemcode", "code", "sku"],
   name: ["item", "itemname", "description"],
   vendor: ["vendor", "supplier"],
   qty23: ["qty23"],
   qty24: ["qty24"],
   qty25: ["qty25"],
-  qty26: ["qty26"],
-  sales26: ["sales26"],
+  qty26: ["qty26", "qtyytd", "qty26ytd"],
+  sales26: ["sales26", "salesytd", "sales26ytd"],
   stockQty: ["stkqty", "stockqty"],
   unitCost: ["unitcost"],
   stockValue: ["stockvalue", "stkvalue"],
   salesCostMtd: ["salescostmtd"],
   salesCost90: ["averagesalescost90days", "avgsalescost90days", "salescost90days"],
+  brand: ["brand"],
+  collection: ["vpn", "collection", "collectionname"],
+  itemGroup: ["itemgroup"],
+  department: ["itemdepartment", "department"],
+  itemClass: ["itemclass", "class"],
+  gpPct: ["totgpgpvfp", "gp", "gpvfp", "totgp"],
+  cogs26: ["cogs26", "cogs"],
+  purchaseQty26: ["purchaseqty26"],
+  purchaseValue26: ["purchasevalue26"],
+  purchaseQty25: ["purchase25", "purchaseqty25"],
 };
 
-const REQUIRED: (keyof Item)[] = ["name", "stockValue", "salesCost90"];
+const TEXT_COLUMNS = new Set<Column>(["code", "name", "vendor", "brand", "collection", "itemGroup", "department", "itemClass"]);
 
 const toNum = (v: unknown) => {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
@@ -383,7 +414,16 @@ const toNum = (v: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-/** Turns the raw rows of the sheet (first row = headers) into items. */
+/** True when this sheet has the item columns (a header row with "Stock Value"). */
+export function isItemSheet(rows: unknown[][]): boolean {
+  return rows.some((r) => r.some((c) => norm(c) === "stockvalue"));
+}
+
+/**
+ * Turns the raw rows of the sheet (first row = headers) into items. Reads the
+ * single-vendor export (with "90 days" and "MTD" sales cost) and the
+ * multi-brand export (brand, VPN, item group …, COGS 26 instead of those two).
+ */
 export function rowsToItems(rows: unknown[][]): Item[] {
   const headerIndex = rows.findIndex((r) =>
     r.some((c) => norm(c) === "stockvalue"),
@@ -392,32 +432,48 @@ export function rowsToItems(rows: unknown[][]): Item[] {
     throw new Error('Could not find a header row with a "Stock Value" column.');
   }
   const header = rows[headerIndex].map(norm);
-  const col = {} as Record<keyof Item, number>;
-  for (const key of Object.keys(HEADERS) as (keyof Item)[]) {
+  const col = {} as Record<Column, number>;
+  for (const key of Object.keys(HEADERS) as Column[]) {
     col[key] = header.findIndex((h) => HEADERS[key].includes(h));
   }
-  const missing = REQUIRED.filter((k) => col[k] < 0);
+  const missing: string[] = [];
+  if (col.name < 0) missing.push("Item");
+  // Recent sales: either the 90-day column, or 2026 sales to estimate it from.
+  const estimated = col.salesCost90 < 0;
+  if (estimated && col.cogs26 < 0 && col.qty26 < 0) missing.push("Average Sales Cost 90 Days (or COGS 26)");
   if (missing.length) {
     throw new Error(`Missing columns: ${missing.join(", ")}`);
   }
-  const get = (r: unknown[], k: keyof Item) => (col[k] >= 0 ? r[col[k]] : undefined);
+  const get = (r: unknown[], k: Column) => (col[k] >= 0 ? r[col[k]] : undefined);
+  const text = (r: unknown[], k: Column) => String(get(r, k) ?? "").replace(/\u00a0/g, " ").trim();
 
   return rows
     .slice(headerIndex + 1)
     .filter((r) => r.some((c) => c !== null && c !== undefined && c !== ""))
-    .map((r) => ({
-      code: String(get(r, "code") ?? ""),
-      name: String(get(r, "name") ?? "").replace(/ /g, " ").trim(),
-      vendor: String(get(r, "vendor") ?? "Unknown").trim() || "Unknown",
-      qty23: toNum(get(r, "qty23")),
-      qty24: toNum(get(r, "qty24")),
-      qty25: toNum(get(r, "qty25")),
-      qty26: toNum(get(r, "qty26")),
-      sales26: toNum(get(r, "sales26")),
-      stockQty: toNum(get(r, "stockQty")),
-      unitCost: toNum(get(r, "unitCost")),
-      stockValue: toNum(get(r, "stockValue")),
-      salesCostMtd: toNum(get(r, "salesCostMtd")),
-      salesCost90: toNum(get(r, "salesCost90")),
-    }));
+    .map((r) => {
+      const item: Item = {
+        code: String(get(r, "code") ?? "").trim(),
+        name: text(r, "name"),
+        vendor: text(r, "vendor") || "Unknown",
+        qty23: toNum(get(r, "qty23")),
+        qty24: toNum(get(r, "qty24")),
+        qty25: toNum(get(r, "qty25")),
+        qty26: toNum(get(r, "qty26")),
+        sales26: toNum(get(r, "sales26")),
+        stockQty: toNum(get(r, "stockQty")),
+        unitCost: toNum(get(r, "unitCost")),
+        stockValue: toNum(get(r, "stockValue")),
+        salesCostMtd: toNum(get(r, "salesCostMtd")),
+        salesCost90: toNum(get(r, "salesCost90")),
+      };
+      // Unit cost missing ("-"): stock value ÷ stock qty.
+      if (item.unitCost <= 0 && item.stockQty > 0 && item.stockValue > 0) item.unitCost = item.stockValue / item.stockQty;
+      for (const k of Object.keys(HEADERS) as Column[]) {
+        if (col[k] < 0 || k in item) continue;
+        if (TEXT_COLUMNS.has(k)) (item as Record<string, unknown>)[k] = text(r, k);
+        else (item as Record<string, unknown>)[k] = toNum(get(r, k));
+      }
+      if (estimated) item.recentSalesEstimated = true;
+      return item;
+    });
 }
