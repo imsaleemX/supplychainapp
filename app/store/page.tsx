@@ -8,7 +8,7 @@
 
 import { useMemo, useState } from "react";
 import { isoToDate, resolveDataDate } from "@/lib/settings";
-import { excess, OVER_LIMIT, storeLines, type DemandLine } from "@/lib/store-demand";
+import { excess, firstDir, OVER_LIMIT, sortLines, storeLines, type DemandLine, type SortDir, type SortKey } from "@/lib/store-demand";
 import { storeShares, warehouseShare } from "@/lib/stores";
 import {
   chooseStore,
@@ -25,6 +25,8 @@ import { useRequestEditor } from "./request-editor";
 
 const PAGE = 100;
 const num = (n: number) => Math.round(n).toLocaleString();
+/** Averages under 10 keep one decimal (0.4 a month is not 0). */
+const avg = (n: number) => (n > 0 && n < 10 ? n.toFixed(1) : num(n));
 
 export default function StorePage() {
   const data = useData({ allBrands: true });
@@ -38,6 +40,7 @@ export default function StorePage() {
   const [limit, setLimit] = useState(PAGE);
   const [submitError, setSubmitError] = useState(false);
   const [openCode, setOpenCode] = useState<string | null>(null);
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: "suggested", dir: "desc" });
 
   const ready = data.status === "ready" ? data : null;
   // Everything the page shows, worked out once per data, store and window.
@@ -74,7 +77,7 @@ export default function StorePage() {
 
   const brands = Object.keys(shares).sort();
   const q = search.trim().toLowerCase();
-  const visible = lines.filter((l) => {
+  const filtered = lines.filter((l) => {
     if (brand && l.brand !== brand) return false;
     if (q && !`${l.name} ${l.code} ${l.collection} ${l.vendor}`.toLowerCase().includes(q)) return false;
     const r = requests[l.code]?.qty ?? 0;
@@ -83,6 +86,20 @@ export default function StorePage() {
     if (show === "over" && excess(r, l.suggested) === null) return false;
     return true;
   });
+  const visible = sortLines(
+    filtered,
+    sort.key,
+    sort.dir,
+    Object.fromEntries(Object.entries(requests).map(([code, r]) => [code, r.qty])),
+  );
+  // Click a header to sort by it; click it again to reverse.
+  const sortBy = (key: SortKey) => {
+    setSort((cur) => (cur.key === key ? { key, dir: cur.dir === "asc" ? "desc" : "asc" } : { key, dir: firstDir(key) }));
+    setLimit(PAGE);
+  };
+  const th = (key: SortKey, label: React.ReactNode, opts: { right?: boolean; title?: string } = {}) => (
+    <SortHeader key={key} label={label} active={sort.key === key} dir={sort.dir} right={opts.right} title={opts.title} onClick={() => sortBy(key)} />
+  );
 
   const totals = lines.reduce(
     (t, l) => {
@@ -249,16 +266,18 @@ export default function StorePage() {
             <table className="w-full text-sm">
               <thead className="bg-zinc-50 text-left text-xs text-zinc-500">
                 <tr>
-                  <th className="px-3 py-2">Item</th>
-                  <th className="px-3 py-2">Vendor</th>
-                  <th className="px-3 py-2 text-right" title="Estimated from your share of the brand">My sales &apos;25</th>
-                  <th className="px-3 py-2 text-right" title="Estimated from your share of the brand">My sales &apos;26</th>
-                  <th className="px-3 py-2 text-right">All stores &apos;26</th>
-                  <th className="px-3 py-2 text-right" title="Estimated: total × the warehouses' share of all stock">Warehouse SOH (est.)</th>
-                  <th className="px-3 py-2 text-right" title="Estimated: total × the stores' share of all stock">Stores stock (est.)</th>
-                  <th className="px-3 py-2 text-right">Total stock</th>
-                  <th className="px-3 py-2 text-right">Suggested</th>
-                  <th className="px-3 py-2 text-right">My qty</th>
+                  {th("name", "Item")}
+                  {th("vendor", "Vendor")}
+                  {th("myQty25", <>My sales &apos;25</>, { right: true, title: "Estimated from your share of the brand" })}
+                  {th("myQty26", <>My sales &apos;26</>, { right: true, title: "Estimated from your share of the brand" })}
+                  {th("myMonthly", "My avg / month (est.)", { right: true, title: "Your store's average units a month in 2026 so far (estimated)" })}
+                  {th("allQty26", <>All stores &apos;26</>, { right: true })}
+                  {th("allMonthly", "All stores avg / month", { right: true, title: "Average units a month across all stores in 2026 so far" })}
+                  {th("warehouseStock", "Warehouse SOH (est.)", { right: true, title: "Estimated: total × the warehouses' share of all stock" })}
+                  {th("storesStock", "Stores stock (est.)", { right: true, title: "Estimated: total × the stores' share of all stock" })}
+                  {th("stock", "Total stock", { right: true })}
+                  {th("suggested", "Suggested", { right: true })}
+                  {th("requested", "My qty", { right: true })}
                   <th className="px-3 py-2">Reason / note</th>
                 </tr>
               </thead>
@@ -320,7 +339,9 @@ function Row({
       <td className="max-w-48 truncate px-3 py-2 text-zinc-600" title={l.vendor}>{l.vendor}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{num(l.myQty25)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-900">{num(l.myQty26)}</td>
+      <td className="px-3 py-2 text-right tabular-nums text-zinc-900">{avg(l.myMonthly)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{num(l.allQty26)}</td>
+      <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{avg(l.allMonthly)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{stockCell(l.warehouseStock)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{stockCell(l.storesStock)}</td>
       <td className={`px-3 py-2 text-right tabular-nums ${l.stock <= 0 ? "text-red-700" : "text-zinc-900"}`}>{num(l.stock)}</td>
@@ -331,6 +352,37 @@ function Row({
       </td>
       <td className="px-3 py-2">{noteInput}</td>
     </tr>
+  );
+}
+
+function SortHeader({
+  label,
+  active,
+  dir,
+  right,
+  title,
+  onClick,
+}: {
+  label: React.ReactNode;
+  active: boolean;
+  dir: SortDir;
+  right?: boolean;
+  title?: string;
+  onClick: () => void;
+}) {
+  return (
+    <th className={`px-3 py-2 ${right ? "text-right" : ""}`} aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button
+        onClick={onClick}
+        title={title ? `${title}. Click to sort.` : "Click to sort"}
+        className={`inline-flex items-center gap-1 hover:text-zinc-900 ${active ? "font-semibold text-violet-700" : ""}`}
+      >
+        {label}
+        <span aria-hidden="true" className={active ? "" : "text-zinc-300"}>
+          {active ? (dir === "asc" ? "▲" : "▼") : "↕"}
+        </span>
+      </button>
+    </th>
   );
 }
 

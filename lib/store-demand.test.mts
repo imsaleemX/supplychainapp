@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { excess, parseDemand, storeLines, withoutRequests, withRequest } from "./store-demand.ts";
+import { excess, parseDemand, sortLines, storeLines, withoutRequests, withRequest } from "./store-demand.ts";
 import type { Item } from "./cover.ts";
 
 const item = (over: Partial<Item>): Item => ({
@@ -86,4 +86,37 @@ test("yearly units, forecast and the estimated warehouse / stores stock split", 
   assert.equal(line.storesStock, 30);
   // Without stock shares there is no split.
   assert.equal(storeLines([item({ qty26: 5, stockQty: 3 })], { "Brand A": 1 }, yearEnd, 13)[0].warehouseStock, null);
+});
+
+test("monthly averages are 2026 so far, for all stores and the store", () => {
+  // 1,200 units in the full year 2026; the store has 25% of the brand.
+  const [line] = storeLines([item({ qty26: 1200 })], { "Brand A": 0.25 }, yearEnd, 13);
+  assert.ok(Math.abs(line.allMonthly - line.annual26 / 12) < 1e-9);
+  assert.ok(Math.abs(line.allMonthly - 100) < 1);
+  assert.ok(Math.abs(line.myMonthly - line.allMonthly * 0.25) < 1e-9);
+});
+
+test("the table sorts by any column, both ways; text alphabetically, missing numbers last", () => {
+  const lines = storeLines(
+    [
+      item({ code: "C1", name: "banana", vendor: "Vendor B", qty26: 10, stockQty: 5 }),
+      item({ code: "C2", name: "Apple", vendor: "vendor a", qty26: 30, stockQty: 1 }),
+      item({ code: "C3", name: "cherry", vendor: "Vendor C", qty26: 20, stockQty: 9 }),
+    ],
+    { "Brand A": 1 },
+    yearEnd,
+    13,
+  );
+  const codes = (l: { code: string }[]) => l.map((x) => x.code).join(",");
+  assert.equal(codes(sortLines(lines, "name", "asc")), "C2,C1,C3"); // A→Z, ignoring capitals
+  assert.equal(codes(sortLines(lines, "name", "desc")), "C3,C1,C2");
+  assert.equal(codes(sortLines(lines, "vendor", "asc")), "C2,C1,C3");
+  assert.equal(codes(sortLines(lines, "allQty26", "desc")), "C2,C3,C1");
+  assert.equal(codes(sortLines(lines, "stock", "asc")), "C2,C1,C3");
+  assert.equal(codes(sortLines(lines, "requested", "desc", { C3: 7, C1: 2 })), "C3,C1,C2");
+  // No stock split (null) goes last both ways.
+  const byCode = (c: string) => lines.find((l) => l.code === c)!;
+  const mixed = [{ ...byCode("C1"), warehouseStock: null }, { ...byCode("C2"), warehouseStock: 4 }];
+  assert.equal(codes(sortLines(mixed, "warehouseStock", "asc")), "C2,C1");
+  assert.equal(codes(sortLines(mixed, "warehouseStock", "desc")), "C2,C1");
 });

@@ -29,6 +29,9 @@ export type DemandLine = {
   forecast27: number;
   /** Last year's growth, repeated for the forecast (0.1 = +10%). */
   growth: number;
+  /** Average units a month in 2026 so far (all stores, and this store estimated). */
+  allMonthly: number;
+  myMonthly: number;
   /** Forecast units per week, all stores. */
   weekly: number;
   /** Stock in the warehouse and all other locations (the file has one total). */
@@ -76,6 +79,8 @@ export function storeLines(
       allQty26: Math.max(i.qty26, 0),
       annual26: annual,
       forecast27: annual * (1 + growth),
+      allMonthly: annual / 12,
+      myMonthly: (annual / 12) * share,
       growth,
       weekly,
       stock,
@@ -85,6 +90,47 @@ export function storeLines(
     });
   }
   return lines.sort((a, b) => b.suggested - a.suggested || b.myQty26 - a.myQty26 || a.name.localeCompare(b.name));
+}
+
+// ---------- sorting the store table ----------
+
+export type SortKey =
+  | "name"
+  | "vendor"
+  | "myQty25"
+  | "myQty26"
+  | "allQty26"
+  | "myMonthly"
+  | "allMonthly"
+  | "warehouseStock"
+  | "storesStock"
+  | "stock"
+  | "suggested"
+  | "requested";
+export type SortDir = "asc" | "desc";
+
+/** Text columns start A→Z; number columns start with the biggest. */
+export const firstDir = (key: SortKey): SortDir => (key === "name" || key === "vendor" ? "asc" : "desc");
+
+/**
+ * Sorts lines by one column. Text is sorted alphabetically, numbers by size.
+ * Missing numbers (no stock split) always go last. Ties keep a stable order by
+ * item name. `requested` gives the store's qty per item code.
+ */
+export function sortLines(lines: DemandLine[], key: SortKey, dir: SortDir, requested: Record<string, number> = {}): DemandLine[] {
+  const sign = dir === "asc" ? 1 : -1;
+  const value = (l: DemandLine): string | number | null => (key === "requested" ? (requested[l.code] ?? 0) : l[key]);
+  return [...lines].sort((a, b) => {
+    const va = value(a);
+    const vb = value(b);
+    if (va === null || vb === null) {
+      if (va !== vb) return va === null ? 1 : -1;
+    } else {
+      const c = typeof va === "string" ? va.localeCompare(vb as string, undefined, { sensitivity: "base" }) : va - (vb as number);
+      if (c !== 0) return c * sign;
+    }
+    return a.name.localeCompare(b.name) || a.code.localeCompare(b.code);
+  });
 }
 
 /** How far a request is over the suggestion: null when within the limit, else the excess units. */
