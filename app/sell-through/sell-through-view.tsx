@@ -64,7 +64,7 @@ export default function SellThroughView() {
   // Every item that has something to sell (stock or sales in 2026), with its plan.
   const all = useMemo(() => {
     if (data.status !== "ready" || !dataDate) return [];
-    const { vendors } = summariseVendors(data.items, settings, dataDate, openOrdersFor(data.items, orders).onOrder);
+    const { vendors } = summariseVendors(data.items, settings, dataDate, openOrdersFor(data.items, orders).onOrder, data.brandMonths);
     return vendors.flatMap((v) => rankItems(v.items, settings.orderCoverWeeks)).filter((r) => sellThrough(r.item) !== null);
   }, [data, settings, dataDate, orders]);
 

@@ -53,6 +53,7 @@ export default function Dashboard() {
   const data = useData();
   const loading = data.status === "loading";
   const items = data.status === "ready" ? data.items : null;
+  const brandMonths = data.status === "ready" ? data.brandMonths : null;
   const source = data.status === "ready" ? data.meta.label : "";
   const error = data.status !== "loading" ? (data.error ?? "") : "";
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -110,10 +111,10 @@ export default function Dashboard() {
   const rankedByKey = useMemo(() => {
     const map = new Map<string, RankedItem>();
     if (!items || !dataDate) return map;
-    const { vendors } = summariseVendors(items, appSettings, dataDate, openOrdersFor(items, orders).onOrder);
+    const { vendors } = summariseVendors(items, appSettings, dataDate, openOrdersFor(items, orders).onOrder, brandMonths);
     for (const v of vendors) for (const r of rankItems(v.items, appSettings.orderCoverWeeks)) map.set(r.key, r);
     return map;
-  }, [items, appSettings, dataDate, orders]);
+  }, [items, appSettings, dataDate, orders, brandMonths]);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const closeItem = useCallback(() => setOpenKey(null), []);
   const openItem = openKey === null ? null : (rankedByKey.get(openKey) ?? null);

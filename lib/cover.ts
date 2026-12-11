@@ -141,6 +141,14 @@ export type PlanSettings = {
   orderCoverWeeks: number;
   /** The date the Excel export was taken ("data as of"). */
   dataDate: Date;
+  /** 2027 growth set in Settings (0.1 = +10%; default 0). Only 2026 is used (owner, 11 Dec 2026). */
+  growth?: number;
+  /**
+   * How much the brand sells a week over this order's window (lead + safety +
+   * order cover) vs an average week, from its Ramadan / Hajj pattern
+   * (lib/seasons.ts). Default 1 = no season shape.
+   */
+  seasonFactor?: number;
 };
 
 export const DEFAULT_PLAN_SETTINGS: Omit<PlanSettings, "dataDate"> = {
@@ -158,11 +166,13 @@ export type Action = "Order now" | "Order by" | "Liquidate" | "No demand";
 export type Plan = {
   /** 2026 units scaled up to a full year, because 2026 is not over yet. */
   annualised26: number;
-  /** Growth used for 2027: last year's growth, 2026 vs 2025 (0.5 = +50%), after the −50%…+100% limit. */
+  /** Growth used for 2027: the growth set in Settings (0.1 = +10%). */
   growth: number;
+  /** Season factor for the order window (1 = an average week). */
+  seasonFactor: number;
   /** Units expected to sell in 2027. */
   forecast27: number;
-  /** Units expected to sell per week. */
+  /** Units expected to sell per week over the order window (average week × season factor). */
   weeklyDemand: number;
   /** Average selling price per unit in 2026 (Sales'26 ÷ Qty'26). */
   avgPrice: number;
@@ -263,10 +273,13 @@ export function plan(
   arrivals: { qty: number; eta: Date }[] = [],
 ): Plan {
   const annualised26 = annualise(item.qty26, s.dataDate);
-  const growth = yearlyGrowth([item.qty23, item.qty24, item.qty25, annualised26]);
-  // Next year = this year's full-year pace × (1 + growth).
+  // Next year = this year's full-year pace × (1 + the growth set in Settings).
+  // Older years are not used: the market changes fast (owner, 11 Dec 2026).
+  const growth = Math.min(MAX_GROWTH, Math.max(MIN_GROWTH, s.growth ?? 0));
   const forecast27 = annualised26 * (1 + growth);
-  const weeklyDemand = forecast27 / 52;
+  // A week in the order's window: an average week, shaped by Ramadan / Hajj.
+  const seasonFactor = s.seasonFactor !== undefined && Number.isFinite(s.seasonFactor) && s.seasonFactor >= 0 ? s.seasonFactor : 1;
+  const weeklyDemand = (forecast27 / 52) * seasonFactor;
   const avgPrice = item.qty26 > 0 ? item.sales26 / item.qty26 : 0;
   const stockQty = Math.max(item.stockQty, 0);
   const onOrder = Math.max(onOrderQty, 0);
@@ -274,6 +287,7 @@ export function plan(
   const base = {
     annualised26,
     growth,
+    seasonFactor,
     forecast27,
     weeklyDemand,
     avgPrice,

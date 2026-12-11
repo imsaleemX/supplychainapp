@@ -35,7 +35,7 @@ test("brands by month: units or value, biggest brand first, with month totals an
   assert.equal(brandMonthTable(bm, "value", dataDate).rows[0].months[0], 50);
 });
 
-test("brand history adds up each year and each item's own 2027 forecast", () => {
+test("brand history adds up each year; 2027 = 2026 pace × (1 + the growth set in Settings)", () => {
   const h = brandHistory(
     [
       item({ code: "A1", qty25: 100, qty26: 200 }),
@@ -50,8 +50,10 @@ test("brand history adds up each year and each item's own 2027 forecast", () => 
   assert.equal(a.y25, 130);
   assert.equal(a.ytd26, 230);
   assert.equal(a.items, 2);
-  // A1 doubles (+100%, the cap); A2 is flat.
-  assert.ok(Math.abs(a.forecast27 - (a.full26 * 200 / 230) * 2 - (a.full26 * 30 / 230)) < 1e-6);
+  // No growth set: 2027 = 2026's full-year pace (earlier years are not used).
+  assert.ok(Math.abs(a.forecast27 - a.full26) < 1e-6);
+  const grown = brandHistory([item({ code: "A1", qty25: 100, qty26: 200 })], new Date(Date.UTC(2026, 11, 31)), 0.1)[0];
+  assert.ok(Math.abs(grown.forecast27 - grown.full26 * 1.1) < 1e-6);
 });
 
 test("a brand's main vendor is the one with the most 2026 units", () => {

@@ -99,12 +99,21 @@ export function isoToDate(iso: string): Date {
   return new Date(Date.UTC(y, m - 1, d));
 }
 
-/** The settings the forecast & order engine needs for one vendor's items. */
-export function planSettingsFor(vendor: string, s: AppSettings, dataDate: string): PlanSettings {
+/**
+ * The settings the forecast & order engine needs for one vendor's items.
+ * `seasonFactor` says how much the item's brand sells over the order window
+ * (lead + safety + order cover weeks) vs an average week (lib/seasons.ts).
+ */
+export function planSettingsFor(vendor: string, s: AppSettings, dataDate: string, seasonFactor = 1): PlanSettings {
   return {
     leadTimeWeeks: leadTimeFor(vendor, s).weeks,
     safetyWeeks: s.safetyWeeks,
     orderCoverWeeks: s.orderCoverWeeks,
     dataDate: isoToDate(dataDate),
+    growth: s.growthPct / 100,
+    seasonFactor,
   };
 }
+
+/** Weeks an order for this vendor has to cover: lead time + safety + order cover. */
+export const orderWindowWeeks = (vendor: string, s: AppSettings) => leadTimeFor(vendor, s).weeks + s.safetyWeeks + s.orderCoverWeeks;

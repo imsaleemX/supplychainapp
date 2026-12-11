@@ -5,7 +5,7 @@
 // estimated: the item's sales × the store's share of that brand's 2026 units
 // (from the "Monthly Unit brand wise Sales" sheet).
 
-import { annualise, yearlyGrowth, type Item } from "./cover.ts";
+import { annualise, MAX_GROWTH, MIN_GROWTH, type Item } from "./cover.ts";
 
 /** A request above suggested × this is flagged as excess (owner: "highlight over the suggested qty"; 20% leeway). */
 export const OVER_LIMIT = 1.2;
@@ -27,7 +27,7 @@ export type DemandLine = {
   /** 2026 scaled up to a full year, and the 2027 forecast (all stores). */
   annual26: number;
   forecast27: number;
-  /** Last year's growth, repeated for the forecast (0.1 = +10%). */
+  /** The growth set in Settings, used for the forecast (0.1 = +10%). */
   growth: number;
   /** Average units a month in 2026 so far (all stores, and this store estimated). */
   allMonthly: number;
@@ -52,7 +52,8 @@ export type DemandLine = {
 /**
  * The items a store can ask for: those of the brands it sells, that sold in
  * 2025 or 2026 or have stock. Suggested qty = the item's forecast weekly
- * demand (same rule as the rest of the app: 2026 pace × last year's growth)
+ * demand (same rule as the rest of the app: 2026 pace × (1 + the growth set in
+ * Settings), shaped by the brand's Ramadan / Hajj pattern over the window)
  * × the store's share × the order window in weeks.
  */
 export function storeLines(
@@ -62,7 +63,12 @@ export function storeLines(
   windowWeeks: number,
   /** Share of stock in warehouses (see warehouseShare), or null. */
   whShare: number | null = null,
+  /** 2027 growth set in Settings (0.1 = +10%). Only 2026 is used (owner, 11 Dec 2026). */
+  growthSetting = 0,
+  /** Brand → how much it sells a week over the order window vs an average week (Ramadan / Hajj; lib/seasons.ts). */
+  seasonFactor: (brand: string | undefined, weeks: number) => number = () => 1,
 ): DemandLine[] {
+  const growth = Math.min(MAX_GROWTH, Math.max(MIN_GROWTH, growthSetting));
   const lines: DemandLine[] = [];
   for (const i of items) {
     const share = shares[i.brand ?? ""] ?? 0;
@@ -70,8 +76,8 @@ export function storeLines(
     const stock = Math.max(i.stockQty, 0);
     if (i.qty26 <= 0 && i.qty25 <= 0 && stock <= 0) continue;
     const annual = annualise(Math.max(i.qty26, 0), dataDate);
-    const growth = yearlyGrowth([i.qty23, i.qty24, i.qty25, annual]);
-    const weekly = (annual * (1 + growth)) / 52;
+    // An average week of 2027, shaped by the brand's Ramadan / Hajj pattern over the order window.
+    const weekly = ((annual * (1 + growth)) / 52) * seasonFactor(i.brand, windowWeeks);
     lines.push({
       code: i.code,
       name: i.name,

@@ -4,7 +4,9 @@
 import { isEmptyItem, plan, type Item, type Plan } from "./cover.ts";
 import { matchOpenOrders, type OnOrder, type Order } from "./orders.ts";
 import { otbFor, type Otb } from "./otb.ts";
-import { isoToDate, leadTimeFor, planSettingsFor, type AppSettings, type Country } from "./settings.ts";
+import type { BrandMonths } from "./recent-sales.ts";
+import { seasonFactors } from "./seasons.ts";
+import { isoToDate, leadTimeFor, orderWindowWeeks, planSettingsFor, type AppSettings, type Country } from "./settings.ts";
 
 /**
  * red = has items to order now, amber = something to order within the next
@@ -160,9 +162,12 @@ export function summariseVendors(
   dataDate: string,
   /** Open orders per row key: counted as stock that is already coming (issue #8). */
   onOrder: OnOrder = new Map(),
+  /** 2026 brand × month sales, for the Ramadan / Hajj shape of each brand's demand. */
+  brandMonths: BrandMonths | null = null,
 ): { vendors: VendorSummary[]; totals: Totals } {
   const byVendor = new Map<string, VendorSummary>();
   const keys = rowKeys(items);
+  const season = seasonFactors(brandMonths, settings.holyDates, isoToDate(dataDate));
 
   items.forEach((item, index) => {
     // Items with no stock and no sales are hidden. Row keys are still worked
@@ -192,7 +197,7 @@ export function summariseVendors(
     const coming = onOrder.get(key);
     const p = plan(
       item,
-      planSettingsFor(item.vendor, settings, dataDate),
+      planSettingsFor(item.vendor, settings, dataDate, season(item.brand, orderWindowWeeks(item.vendor, settings))),
       coming?.qty ?? 0,
       // Each order's own arrival; if only a total is known, it arrives on the ETA.
       (coming?.arrivals ?? (coming ? [{ qty: coming.qty, eta: coming.eta }] : [])).map((a) => ({

@@ -24,7 +24,7 @@ export default function SettingsView() {
   const orders = useOrders();
   const vendors = useMemo(() => {
     if (data.status !== "ready" || !dataDate) return [];
-    return summariseVendors(data.items, settings, dataDate, openOrdersFor(data.items, orders).onOrder)
+    return summariseVendors(data.items, settings, dataDate, openOrdersFor(data.items, orders).onOrder, data.brandMonths)
       .vendors.map((v) => ({
         name: v.name,
         items: v.items.length,
