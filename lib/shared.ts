@@ -106,19 +106,28 @@ export function loadDataset<T>(kind: "full" | "store"): Promise<Dataset<T> | nul
   return call<Dataset<T> | null>("load the data", `/api/data?kind=${kind}`);
 }
 
-/** Saves a new upload for everyone. Returns an error message, or null when saved. */
-export async function saveDatasets(label: string, uploadDate: string, full: unknown, store: unknown): Promise<string | null> {
-  const ok = await call<{ ok: true }>("save the file for everyone", "/api/data", putJson({ label, uploadDate, full, store }));
+/**
+ * Saves a new upload for everyone. The server builds the store copy (no costs)
+ * from the full data itself. Returns an error message, or null when saved.
+ */
+export async function saveDatasets(label: string, uploadDate: string, full: unknown, stores: unknown): Promise<string | null> {
+  const ok = await call<{ ok: true }>("save the file for everyone", "/api/data", putJson({ label, uploadDate, full, stores }));
   return ok ? null : sharedErrorStore.get();
 }
 
 // ---------- shared team data (settings, drafts, orders) ----------
 
-export async function loadShared(key: string): Promise<unknown> {
+/**
+ * The saved value: { ok: true, value: null } when nothing is saved yet, and
+ * { ok: false } when it could not be loaded. The two must never be mixed up,
+ * or an empty default would be saved over the team's data.
+ */
+export async function loadShared(key: string): Promise<{ ok: true; value: unknown } | { ok: false }> {
   const res = await call<{ value: unknown }>("load the shared data", `/api/shared/${encodeURIComponent(key)}`);
-  return res?.value ?? null;
+  return res ? { ok: true, value: res.value ?? null } : { ok: false };
 }
 
-export async function saveShared(key: string, value: unknown) {
-  await call("save your change for the team", `/api/shared/${encodeURIComponent(key)}`, putJson({ value }));
+/** Saves a value for the team. Returns false when it was not saved (the top bar says why). */
+export async function saveShared(key: string, value: unknown): Promise<boolean> {
+  return (await call("save your change for the team", `/api/shared/${encodeURIComponent(key)}`, putJson({ value }))) !== null;
 }

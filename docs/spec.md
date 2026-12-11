@@ -153,7 +153,7 @@ All of these are editable in **Settings**.
   - When Unit Cost is "-", it is worked out as Stock Value ÷ STK Qty.
 - **Brand filter:** a Brand picker in the top bar narrows every page to one brand. Open orders always show every brand.
 - The file is read in the browser. On your own machine (issue #38, see [shared-database.md](shared-database.md)) it is saved in a shared SQLite database, `data/app.db`: a full copy for the commercial team and a copy without costs, sales values, GP or vendor names for store users. On Vercel there is no shared database (its disk is not kept), so the file is kept in each browser's `localStorage`, in a compact form, as before.
-- **Logins and roles (issue #38):** email and password, added with `npm run add-user`. **Commercial** sees every page and uploads the file; **store** users see only the Store demand page. The API routes in `app/api` check every request. Settings, open orders and order drafts are shared by the commercial team (last save wins).
+- **Logins and roles (issue #38):** email and password, added with `npm run add-user`. **Commercial** sees every page and uploads the file; **store** users see only the Store demand page. The API routes in `app/api` check every request. Settings, open orders and order drafts are shared by the commercial team; each change is applied to the latest saved version, and nothing is saved if that version can't be loaded.
 - The real company file is never committed. For local demos it lives in `public/demo/`, which git ignores.
 
 ## 8. Out of scope for this MVP

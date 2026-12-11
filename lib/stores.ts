@@ -3,7 +3,7 @@
 // may read: no costs, sales values, GP or vendor names.
 
 import type { Item } from "./cover.ts";
-import { packItems, type PackedItems } from "./workbook.ts";
+import { packItems, unpackItems, type PackedItems } from "./workbook.ts";
 
 export type Store = { code: string; name: string; segment: string };
 
@@ -56,4 +56,27 @@ export function makeStoreCopy(items: Item[], stores: Store[]): StoreCopy {
     return out as Item;
   });
   return { items: packItems(safe), stores };
+}
+
+/**
+ * Checks an upload sent to the server and builds the store copy from it there,
+ * so costs can never reach a store even if a browser sent them (review of PR #42).
+ * Returns null when the upload is not in the expected shape.
+ */
+export function checkUpload(full: unknown, stores: unknown): { full: { items: PackedItems; brandMonths: unknown }; store: StoreCopy } | null {
+  const f = full as { items?: { fields?: unknown; rows?: unknown }; brandMonths?: unknown } | null;
+  const fields = f?.items?.fields;
+  const rows = f?.items?.rows;
+  if (!Array.isArray(fields) || !fields.every((x) => typeof x === "string") || !Array.isArray(rows)) return null;
+  if (!rows.every((r) => Array.isArray(r) && r.length === fields.length)) return null;
+  if (!Array.isArray(stores)) return null;
+  const cleanStores: Store[] = stores
+    .filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null)
+    .map((s) => ({ code: String(s.code ?? "").trim(), name: String(s.name ?? "").trim(), segment: String(s.segment ?? "").trim() }))
+    .filter((s) => s.code);
+  const packed = { fields: fields as string[], rows: rows as unknown[][] };
+  return {
+    full: { items: packed, brandMonths: f?.brandMonths ?? null },
+    store: makeStoreCopy(unpackItems(packed), cleanStores),
+  };
 }
