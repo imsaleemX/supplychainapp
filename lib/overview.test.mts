@@ -76,6 +76,17 @@ test("2027 months follow the 2026 pattern; peaks need more stock and get an orde
   assert.equal(monthlyPlan(bm, [{ ...history[0], forecast27: 0 }], dataDate, {}).length, 0);
 });
 
+test("with a mid-year data date, months not reached yet count as an average month (est.), not zero", () => {
+  // Data as of 30 June: Jan–Jun known (10 a month), Jul–Dec not yet. 2027 forecast 1,200.
+  const bm: BrandMonths = { "Brand A": months([10, 10, 10, 10, 10, 10, 0, 0, 0, 0, 0, 0]) };
+  const history = [{ brand: "Brand A", y23: 0, y24: 0, y25: 0, ytd26: 60, full26: 120, forecast27: 1200, items: 1 }];
+  const [plan] = monthlyPlan(bm, history, new Date(Date.UTC(2026, 5, 30)), {});
+  for (const m of plan.months) assert.ok(Math.abs(m.units - 100) < 1e-9);
+  assert.equal(plan.months.some((m) => m.peak), false); // no false peaks in Jan–Jun
+  assert.equal(plan.months[6].estimated, true);
+  assert.equal(plan.months[0].estimated, false);
+});
+
 test("a brand's main vendor is the one with the most 2026 units", () => {
   assert.deepEqual(
     mainVendors([
@@ -99,6 +110,9 @@ test("stores: units by brand and month, biggest first; sales mix by store type",
   assert.deepEqual(rows.map((r) => r.code), ["2", "1"]); // store 3 sold nothing
   assert.equal(rows[1].units, 15);
   assert.equal(rows[1].months[2], 3);
+  // Store 2 has no monthly figures (e.g. data saved before they were kept): "no data", not zeros.
+  assert.equal(rows[0].hasMonths, false);
+  assert.deepEqual(rows[0].months, Array(12).fill(null));
   assert.deepEqual(segmentMix(stores, qty), [
     { segment: "Airport", sales: 300, units: 30, stores: 1 },
     { segment: "Mall", sales: 150, units: 15, stores: 2 },

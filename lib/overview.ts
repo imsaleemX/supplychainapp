@@ -138,7 +138,11 @@ export function monthlyPlan(
   const plans: BrandPlan[] = [];
   for (const row of brandMonthTable(brandMonths, "qty", dataDate).rows) {
     const total27 = forecast.get(row.brand) ?? 0;
-    const known = row.months.map((v) => v ?? 0);
+    // Months not reached yet in 2026 (data date before December) count as an
+    // average known month, so the year is not squeezed into the months so far.
+    const seen = row.months.filter((v): v is number => v !== null);
+    const knownAverage = seen.length ? seen.reduce((a, v) => a + v, 0) / seen.length : 0;
+    const known = row.months.map((v) => v ?? knownAverage);
     const sum = known.reduce((a, v) => a + v, 0);
     if (sum <= 0 || total27 <= 0) continue;
     const average = total27 / 12;
@@ -157,7 +161,7 @@ export function monthlyPlan(
           peak,
           extra: peak ? units - average : 0,
           orderBy: new Date(Date.UTC(year, m, 1) - lead * WEEK_MS),
-          estimated: row.estimated[m],
+          estimated: row.estimated[m] || row.months[m] === null,
         };
       }),
     });
@@ -195,9 +199,11 @@ export type StoreRow = {
   segment: string;
   /** 2026 units so far, all brands. */
   units: number;
-  /** Full months (the data date's month scaled up); null = not yet. */
+  /** Full months (the data date's month scaled up); null = not yet, or no monthly figures. */
   months: (number | null)[];
   estimated: boolean[];
+  /** False when the saved data has no monthly figures for this store (e.g. uploaded before they were kept). */
+  hasMonths: boolean;
   /** Brand → 2026 units. */
   brands: Record<string, number>;
   /** 2026 sales value so far, from the store list. */
@@ -212,8 +218,9 @@ export function storeRows(stores: Store[], qty: StoreBrandQty, months: StoreMont
     if (!brands) continue;
     const units = Object.values(brands).reduce((a, v) => a + Math.max(v, 0), 0);
     if (units <= 0) continue;
-    const full = fullMonths(months?.[s.code] ?? Array(12).fill(0), dataDate);
-    rows.push({ code: s.code, name: s.name, segment: s.segment, units, months: full.values, estimated: full.estimated, brands, sales26: s.sales26 ?? 0 });
+    const own = months?.[s.code];
+    const full = own ? fullMonths(own, dataDate) : { values: Array<number | null>(12).fill(null), estimated: Array<boolean>(12).fill(false) };
+    rows.push({ code: s.code, name: s.name, segment: s.segment, units, months: full.values, estimated: full.estimated, hasMonths: !!own, brands, sales26: s.sales26 ?? 0 });
   }
   return rows.sort((a, b) => b.units - a.units || a.name.localeCompare(b.name));
 }

@@ -105,6 +105,13 @@ export function parseStoreBrandQty(rows: unknown[][]): StoreBrandQty | null {
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
+/** A month label as 0 (Jan) … 11 (Dec): "Jan", "January", a real Excel date, or 1–12. -1 when it is not a month. */
+export function monthIndex(v: unknown): number {
+  if (v instanceof Date && !Number.isNaN(v.getTime())) return v.getUTCMonth();
+  if (typeof v === "number") return Number.isInteger(v) && v >= 1 && v <= 12 ? v - 1 : -1;
+  return MONTHS.indexOf(norm(v).slice(0, 3));
+}
+
 /**
  * Reads the same "Monthly Unit brand wise Sales" sheet as parseStoreBrandQty,
  * but keeps the months: each store's 2026 units per month, all brands added
@@ -123,7 +130,7 @@ export function parseStoreMonths(rows: unknown[][]): StoreMonths | null {
     if (!unit || !String(rows[brandRow][c] ?? "").trim() || norm(unit).includes("total")) continue;
     const months = (out[unit] ??= Array(12).fill(0));
     for (const r of rows.slice(brandRow + 1)) {
-      const m = MONTHS.indexOf(norm(r[0]).slice(0, 3));
+      const m = monthIndex(r[0]);
       const v = r[c];
       if (m >= 0 && typeof v === "number" && Number.isFinite(v)) months[m] += v;
     }
@@ -220,11 +227,45 @@ function cleanBrandMonths(raw: unknown): BrandMonths | null {
  * so costs can never reach a store even if a browser sent them (review of PR #42).
  * Returns the reason when the upload is refused.
  */
+/** What the commercial team's saved file holds (kind "full"): the items, brand months and the store figures. */
+export type FullData = {
+  items: PackedItems;
+  brandMonths: BrandMonths | null;
+  stores: Store[];
+  storeBrandQty: StoreBrandQty | null;
+  storeMonths: StoreMonths | null;
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** Store → brand → units, keeping only numbers. */
+function cleanStoreBrandQty(raw: unknown): StoreBrandQty | null {
+  if (!isRecord(raw)) return null;
+  const out: StoreBrandQty = {};
+  for (const [code, brands] of Object.entries(raw)) {
+    if (!isRecord(brands)) continue;
+    const kept = Object.fromEntries(Object.entries(brands).filter(([, v]) => finite(v))) as Record<string, number>;
+    if (Object.keys(kept).length) out[code] = kept;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Store → 12 monthly units, keeping only well-formed rows. */
+function cleanStoreMonths(raw: unknown): StoreMonths | null {
+  if (!isRecord(raw)) return null;
+  const out: StoreMonths = {};
+  for (const [code, months] of Object.entries(raw)) {
+    if (Array.isArray(months) && months.length === 12 && months.every(finite)) out[code] = months as number[];
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function checkUpload(
   full: unknown,
   stores: unknown,
-): { full: { items: PackedItems; brandMonths: BrandMonths | null }; store: StoreCopy } | { error: string } {
-  const f = full as { items?: { fields?: unknown; rows?: unknown }; brandMonths?: unknown } | null;
+): { full: FullData; store: StoreCopy } | { error: string } {
+  const f = full as { items?: { fields?: unknown; rows?: unknown }; brandMonths?: unknown; storeBrandQty?: unknown; storeMonths?: unknown } | null;
   const fields = f?.items?.fields;
   const rows = f?.items?.rows;
   if (!Array.isArray(fields) || !Array.isArray(rows)) return { error: "The upload has no items." };
@@ -246,6 +287,8 @@ export function checkUpload(
   if (!Array.isArray(stores)) return { error: "The upload has no store list." };
   const seen = new Set<string>();
   const cleanStores: Store[] = [];
+  // The commercial copy also keeps each store's sales and stock share.
+  const fullStores: Store[] = [];
   for (const s of stores) {
     if (!s || typeof s !== "object") continue;
     const r = s as Record<string, unknown>;
@@ -255,10 +298,20 @@ export function checkUpload(
     seen.add(code);
     const text = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
     cleanStores.push({ code, name: text(r.name), segment: text(r.segment) });
+    const withFigures: Store = { code, name: text(r.name), segment: text(r.segment) };
+    if (finite(r.sales26)) withFigures.sales26 = r.sales26;
+    if (finite(r.stockShare) && r.stockShare >= 0) withFigures.stockShare = r.stockShare;
+    fullStores.push(withFigures);
   }
   const packed = { fields: fields as string[], rows: rows as unknown[][] };
   return {
-    full: { items: packed, brandMonths: cleanBrandMonths(f?.brandMonths) },
+    full: {
+      items: packed,
+      brandMonths: cleanBrandMonths(f?.brandMonths),
+      stores: fullStores,
+      storeBrandQty: cleanStoreBrandQty(f?.storeBrandQty),
+      storeMonths: cleanStoreMonths(f?.storeMonths),
+    },
     store: makeStoreCopy(unpackItems(packed), cleanStores),
   };
 }

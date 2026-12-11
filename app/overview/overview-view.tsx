@@ -22,7 +22,7 @@ import {
   type Metric,
 } from "@/lib/overview";
 import { isoToDate, leadTimeFor, resolveDataDate } from "@/lib/settings";
-import { chooseStore, setBrand, useData, useSettings } from "@/lib/store";
+import { chooseStore, setBrand, useData, useSettings, useToday } from "@/lib/store";
 
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
 const compact = (n: number) => n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -47,6 +47,7 @@ export default function OverviewView() {
   const router = useRouter();
   const data = useData({ allBrands: true });
   const settings = useSettings();
+  const today = useToday();
   const [metric, setMetric] = useState<Metric>("qty");
   const [segment, setSegment] = useState<string | null>(null);
   const [storeLimit, setStoreLimit] = useState(STORE_PAGE);
@@ -80,7 +81,10 @@ export default function OverviewView() {
   if (!ready || !view) return <Page>No data loaded yet. Upload the Excel file on the Vendors page first.</Page>;
 
   const { date, history, vendors, plans, peaks, table, units, stores, mix } = view;
+  // Brands in the item list can be opened in All items; a brand only in the month sheet has no items to show.
+  const itemBrands = new Set(history.map((h) => h.brand));
   const openBrand = (b: string) => {
+    if (!itemBrands.has(b)) return;
     setBrand(b);
     router.push("/items");
   };
@@ -93,8 +97,15 @@ export default function OverviewView() {
   const full26 = history.reduce((a, h) => a + h.full26, 0);
   const forecast27 = history.reduce((a, h) => a + h.forecast27, 0);
   const plan27 = Array.from({ length: 12 }, (_, m) => plans.reduce((a, p) => a + p.months[m].units, 0));
+  // Months, averages and the busiest month use the brands that have a month pattern, so they add up.
+  const planTotal = plans.reduce((a, p) => a + p.forecast27, 0);
+  const planAverage = planTotal / 12;
+  const unplanned = history.filter((h) => h.forecast27 > 0 && !plans.some((p) => p.brand === h.brand));
   const bestMonth = plan27.indexOf(Math.max(...plan27));
-  const nextPeak = peaks.find((p) => p.orderBy >= date) ?? peaks[0];
+  // "Order now" when the order-by date has passed: today, or the data date if that is later.
+  const now = today && isoToDate(today) > date ? isoToDate(today) : date;
+  const overdue = peaks.filter((p) => p.orderBy < now);
+  const nextPeak = peaks.find((p) => p.orderBy >= now);
   const shownStores = segment ? stores.filter((s) => (s.segment || "(no type)") === segment) : stores;
   const mixTotal = mix.reduce((a, m) => a + m.sales, 0);
 
@@ -122,19 +133,28 @@ export default function OverviewView() {
           value={plans.length ? MONTH_NAMES[bestMonth] : "–"}
           sub={
             plans.length
-              ? `${num(plan27[bestMonth])} units, ${pct(plan27[bestMonth] / (forecast27 / 12) - 1)} on an average month${bestMonth === date.getUTCMonth() ? ` (est.: from 1–${date.getUTCDate()} ${MONTH_NAMES[bestMonth]})` : ""}`
+              ? `${num(plan27[bestMonth])} units, ${pct(plan27[bestMonth] / planAverage - 1)} on an average month${bestMonth === date.getUTCMonth() ? ` (est.: from 1–${date.getUTCDate()} ${MONTH_NAMES[bestMonth]})` : ""}`
               : "needs the brand × month sheet"
           }
           tone="text-amber-700"
           onClick={() => goTo("plan")}
         />
-        <Tile
-          label="Next order-by date"
-          value={nextPeak ? shortDate(nextPeak.orderBy) : "–"}
-          sub={nextPeak ? `${nextPeak.brand} for ${MONTH_NAMES[nextPeak.month]} 2027 (+${num(nextPeak.extra)} units)` : "no peak months found"}
-          tone={nextPeak && nextPeak.orderBy < date ? "text-red-700" : "text-zinc-900"}
-          onClick={() => goTo("plan")}
-        />
+        {overdue.length > 0 ? (
+          <Tile
+            label="Peaks to order now"
+            value={`${overdue.length} late`}
+            sub={`their order-by date has passed${nextPeak ? ` · next: ${shortDate(nextPeak.orderBy)}, ${nextPeak.brand} for ${MONTH_NAMES[nextPeak.month]}` : ""}`}
+            tone="text-red-700"
+            onClick={() => goTo("plan")}
+          />
+        ) : (
+          <Tile
+            label="Next order-by date"
+            value={nextPeak ? shortDate(nextPeak.orderBy) : "–"}
+            sub={nextPeak ? `${nextPeak.brand} for ${MONTH_NAMES[nextPeak.month]} 2027 (+${num(nextPeak.extra)} units)` : "no peak months found"}
+            onClick={() => goTo("plan")}
+          />
+        )}
       </section>
 
       {/* 1. Brands by month */}
@@ -176,7 +196,12 @@ export default function OverviewView() {
                   return (
                     <tr key={r.brand} className="border-t border-zinc-100">
                       <td className="px-3 py-1.5">
-                        <button onClick={() => openBrand(r.brand)} className="font-medium text-zinc-900 hover:text-violet-700 hover:underline" title={`Show ${r.brand}'s items`}>
+                        <button
+                          onClick={() => openBrand(r.brand)}
+                          disabled={!itemBrands.has(r.brand)}
+                          className="font-medium text-zinc-900 enabled:hover:text-violet-700 enabled:hover:underline"
+                          title={itemBrands.has(r.brand) ? `Show ${r.brand}'s items` : `${r.brand} has no items in the item list`}
+                        >
                           {r.brand}
                         </button>
                       </td>
@@ -184,10 +209,11 @@ export default function OverviewView() {
                         <td key={m} className="p-0.5">
                           <button
                             onClick={() => openBrand(r.brand)}
+                            disabled={!itemBrands.has(r.brand)}
                             title={`${r.brand}, ${MONTH_NAMES[m]} 2026: ${v === null ? "not yet" : `${metric === "qty" ? num(v) + " units" : compact(v)}${r.estimated[m] ? " (est.)" : ""}`}. Click for its items.`}
                             className={`w-full rounded px-1.5 py-1 text-right text-xs tabular-nums transition hover:ring-2 hover:ring-violet-400 ${heat(v === null ? 0 : v / max)}`}
                           >
-                            {v === null ? "–" : metric === "qty" ? compact(v) : compact(v)}
+                            {v === null ? "–" : compact(v)}
                             {r.estimated[m] && <span className="ml-0.5 opacity-70">*</span>}
                           </button>
                         </td>
@@ -238,9 +264,12 @@ export default function OverviewView() {
                 const max = Math.max(1, ...years);
                 const change = h.full26 > 0 ? h.forecast27 / h.full26 - 1 : null;
                 return (
-                  <tr key={h.brand} onClick={() => openBrand(h.brand)} className="cursor-pointer border-t border-zinc-100 hover:bg-violet-50" title={`Show ${h.brand}'s items`}>
+                  <tr key={h.brand} className="border-t border-zinc-100 hover:bg-violet-50">
                     <td className="px-3 py-2 font-medium text-zinc-900">
-                      {h.brand} <span className="text-xs font-normal text-zinc-400">{num(h.items)} items</span>
+                      <button onClick={() => openBrand(h.brand)} className="hover:text-violet-700 hover:underline" title={`Show ${h.brand}'s items`}>
+                        {h.brand}
+                      </button>{" "}
+                      <span className="text-xs font-normal text-zinc-400">{num(h.items)} items</span>
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{num(h.y23)}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{num(h.y24)}</td>
@@ -317,17 +346,23 @@ export default function OverviewView() {
                         {compact(v)}
                       </td>
                     ))}
-                    <td className="px-2 py-2 text-right text-xs tabular-nums">{compact(forecast27 / 12)}</td>
+                    <td className="px-2 py-2 text-right text-xs tabular-nums">{compact(planAverage)}</td>
                   </tr>
                 </tbody>
               </table>
+              {unplanned.length > 0 && (
+                <p className="mt-2 text-xs text-amber-800">
+                  Not in this table (no 2026 monthly figures in the brand × month sheet, e.g. a differently spelt name):{" "}
+                  {unplanned.map((h) => `${h.brand} (${num(h.forecast27)} units)`).join(", ")}. The 2027 forecast tile includes them.
+                </p>
+              )}
             </div>
             <div>
               <h3 className="text-sm font-semibold text-zinc-900">Order-by dates for the peaks</h3>
               <p className="text-xs text-zinc-500">Peaks of {MIN_PEAK_UNITS}+ extra units. &quot;Order now&quot; = the date has passed for that lead time.</p>
               <ol className="mt-2 max-h-[28rem] divide-y divide-zinc-100 overflow-y-auto rounded-lg border border-zinc-200">
                 {peaks.map((p) => {
-                  const late = p.orderBy < date;
+                  const late = p.orderBy < now;
                   return (
                     <li key={`${p.brand}-${p.month}`}>
                       <button onClick={() => openBrand(p.brand)} className="w-full px-3 py-2 text-left text-sm hover:bg-violet-50" title={`Show ${p.brand}'s items`}>
@@ -392,6 +427,11 @@ export default function OverviewView() {
             })}
           </div>
         )}
+        {stores.some((s) => !s.hasMonths) && (
+          <p className="mx-4 mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            Some stores have no monthly figures in the saved data (shown as –). Upload the file again to see their months.
+          </p>
+        )}
         {stores.length ? (
           <div className="overflow-x-auto border-t border-zinc-200">
             <table className="w-full text-sm">
@@ -416,10 +456,12 @@ export default function OverviewView() {
                     .sort((a, b) => b[1] - a[1])
                     .slice(0, 3);
                   return (
-                    <tr key={s.code} onClick={() => openStore(s.code)} className="cursor-pointer border-t border-zinc-100 hover:bg-violet-50" title={`Open ${s.name} in Store demand`}>
+                    <tr key={s.code} className="border-t border-zinc-100 hover:bg-violet-50">
                       <td className="max-w-72 px-3 py-1.5">
-                        <div className="truncate font-medium text-zinc-900">{s.name}</div>
-                        <div className="text-xs text-zinc-400">{s.code}</div>
+                        <button onClick={() => openStore(s.code)} className="block max-w-full text-left" title={`Open ${s.name} in Store demand`}>
+                          <span className="block truncate font-medium text-zinc-900 hover:text-violet-700 hover:underline">{s.name}</span>
+                          <span className="block text-xs text-zinc-400">{s.code}</span>
+                        </button>
                       </td>
                       <td className="px-3 py-1.5 text-xs text-zinc-600">{s.segment}</td>
                       <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{num(s.units)}</td>
@@ -448,7 +490,10 @@ export default function OverviewView() {
             )}
           </div>
         ) : (
-          <p className="p-4 text-sm text-zinc-500">This file has no store × month sheet.</p>
+          <p className="p-4 text-sm text-zinc-500">
+            No store figures in the saved data. Upload the multi-brand export again: its store sheets (&quot;Unitwise Sales Contri%&quot; and &quot;Monthly Unit
+            brand wise Sales&quot;) give the stores, their brands and their months.
+          </p>
         )}
       </section>
     </main>
