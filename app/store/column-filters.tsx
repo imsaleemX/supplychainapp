@@ -8,43 +8,63 @@ import { LOW_COVER_WEEKS, type ColumnFilters, type StockPreset } from "@/lib/sto
 
 /** The ▾ button in a header and the box it opens. */
 export function FilterButton({ label, active, children }: { label: string; active: boolean; children: React.ReactNode }) {
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const [at, setAt] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
   // The table scrolls sideways, so the box is placed on the page under its
-  // button, not inside the table.
+  // button, not inside the table. It always stays on screen without covering
+  // its button: below the button if it fits, else above, else on the side with
+  // more room, shortened to fit (its content then scrolls).
   const place = () => {
     const r = buttonRef.current!.getBoundingClientRect();
-    return { left: Math.max(8, Math.min(r.left, window.innerWidth - 296)), top: r.bottom + 4 };
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - 296));
+    const height = boxRef.current?.scrollHeight ?? 360;
+    const roomBelow = window.innerHeight - 8 - (r.bottom + 4);
+    const roomAbove = r.top - 4 - 8;
+    if (height <= roomBelow || roomBelow >= roomAbove) return { left, top: r.bottom + 4, maxHeight: Math.max(120, roomBelow) };
+    const maxHeight = Math.max(120, roomAbove);
+    return { left, top: Math.max(8, r.top - 4 - Math.min(height, maxHeight)), maxHeight };
   };
 
-  // Close on a click outside or Esc. On scrolling or resizing (also when the
-  // table gets shorter after filtering) the box follows its button.
+  // Close on a click outside, on Esc, or when keyboard focus leaves the box
+  // and its button. On scrolling or resizing (also when the table gets shorter
+  // after filtering) the box follows its button.
   const isOpen = at !== null;
   useEffect(() => {
     if (!isOpen) return;
     const close = () => setAt(null);
     const follow = () => setAt(place());
+    const inside = (t: EventTarget | null) => !!t && (!!boxRef.current?.contains(t as Node) || !!buttonRef.current?.contains(t as Node));
     const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!boxRef.current?.contains(t) && !buttonRef.current?.contains(t)) close();
+      if (!inside(e.target)) close();
     };
+    const onFocus = (e: FocusEvent) => {
+      if (!inside(e.target)) close();
+    };
+    // Listened to first (capture) and stopped here, so Esc closes only this
+    // box, not the item panel as well.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      e.stopPropagation();
       close();
       buttonRef.current?.focus();
     };
+    // Measure the box once it is drawn, and move it on screen if needed.
+    const frame = requestAnimationFrame(follow);
     const onScroll = (e: Event) => {
       if (!boxRef.current?.contains(e.target as Node)) follow();
     };
     document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
+    document.addEventListener("focusin", onFocus);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", follow);
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("focusin", onFocus);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", follow);
     };
@@ -57,10 +77,10 @@ export function FilterButton({ label, active, children }: { label: string; activ
         onClick={() => {
           setAt(at ? null : place());
         }}
-        aria-label={`Filter ${label}`}
+        aria-label={`Filter ${label}${active ? " (on)" : ""}`}
         aria-expanded={!!at}
         aria-haspopup="dialog"
-        title={`Filter ${label}`}
+        title={`Filter ${label}${active ? " (on)" : ""}`}
         className={`ml-1 rounded px-1 text-xs ${active ? "bg-violet-700 text-white" : "text-zinc-400 hover:bg-zinc-200 hover:text-zinc-800"}`}
       >
         ▾
@@ -70,8 +90,8 @@ export function FilterButton({ label, active, children }: { label: string; activ
           ref={boxRef}
           role="dialog"
           aria-label={`Filter ${label}`}
-          style={{ left: at.left, top: at.top }}
-          className="fixed z-40 w-72 rounded-lg border border-zinc-200 bg-white p-3 text-left text-sm font-normal normal-case text-zinc-700 shadow-lg"
+          style={{ left: at.left, top: at.top, maxHeight: at.maxHeight }}
+          className="fixed z-40 w-72 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-3 text-left text-sm font-normal normal-case text-zinc-700 shadow-lg"
         >
           {children}
         </div>
@@ -196,6 +216,9 @@ export function StockFilter({ f, set }: { f: ColumnFilters; set: SetFilters }) {
           />
         </label>
       </div>
+      {f.stockMin !== null && f.stockMax !== null && f.stockMin > f.stockMax && (
+        <p className="mt-2 text-xs text-red-700">Min is above max, so no item can match.</p>
+      )}
       {(f.stock !== "all" || f.stockMin !== null || f.stockMax !== null) && (
         <button onClick={() => set({ stock: "all", stockMin: null, stockMax: null })} className="mt-2 text-xs text-violet-700 hover:underline">
           Clear

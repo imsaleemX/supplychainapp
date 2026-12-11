@@ -13,6 +13,7 @@ import {
   filterLines,
   filtersOn,
   firstDir,
+  LOW_COVER_WEEKS,
   NO_FILTERS,
   OVER_LIMIT,
   sortLines,
@@ -41,8 +42,8 @@ const PAGE = 100;
 const num = (n: number) => Math.round(n).toLocaleString();
 /** Weeks of cover: "–" when nothing sold, one decimal under 10, capped at 999+. */
 const wks = (n: number | null) => (n === null ? "–" : n > 999 ? "999+" : n < 10 ? n.toFixed(1) : num(n));
-/** Under 4 weeks of cover is shown in red. */
-const coverTone = (n: number | null) => (n !== null && n < 4 ? "font-medium text-red-700" : "text-zinc-600");
+/** Low cover (under LOW_COVER_WEEKS) is shown in red, the same limit as the stock filter. */
+const coverTone = (n: number | null) => (n !== null && n < LOW_COVER_WEEKS ? "font-medium text-red-700" : "text-zinc-600");
 /** Averages under 10 keep one decimal (0.4 a month is not 0). */
 const avg = (n: number) => (n > 0 && n < 10 ? n.toFixed(1) : num(n));
 
@@ -244,7 +245,7 @@ export default function StorePage() {
 
           <p className="mt-4 text-xs text-zinc-500">
             Your sales are estimated: the item&apos;s sales × your store&apos;s share of the brand ({brands.map((b) => `${b} ${(shares[b] * 100).toFixed(1)}%`).join(", ")}). The file has no
-            item-by-store sales yet. Forward cover is the weeks the total stock lasts at 2026&apos;s weekly sales so far (red under 4
+            item-by-store sales yet. Forward cover is the weeks the total stock lasts at 2026&apos;s weekly sales so far (red under {LOW_COVER_WEEKS}
             weeks). Total stock is the file&apos;s figure; the warehouse and stores split is estimated from the warehouses&apos; share of all
             stock. Click an item for its details. Requests more than {Math.round((OVER_LIMIT - 1) * 100)}% above the
             suggestion are shown in red: add a reason.

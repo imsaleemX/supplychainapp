@@ -6,7 +6,7 @@
 
 import { useEffect, useRef } from "react";
 import { Fact, SalesChart, shortDate } from "@/app/item-panel";
-import type { DemandLine } from "@/lib/store-demand";
+import { LOW_COVER_WEEKS, type DemandLine } from "@/lib/store-demand";
 import { useRequestEditor } from "./request-editor";
 
 const num = (n: number) => Math.round(n).toLocaleString();
@@ -192,7 +192,7 @@ export default function ItemDetails({
             <Fact label="Warehouse (est.)" value={l.warehouseStock === null ? "–" : num(l.warehouseStock)} />
             <Fact label="Stores (est.)" value={l.storesStock === null ? "–" : num(l.storesStock)} />
             <Fact label="Total" value={num(l.stock)} warn={l.stock <= 0} />
-            <Fact label="Forward cover" value={coverText(l.forwardCover)} hint="stock ÷ 2026 weekly sales" warn={l.forwardCover !== null && l.forwardCover < 4} />
+            <Fact label="Forward cover" value={coverText(l.forwardCover)} hint="stock ÷ 2026 weekly sales" warn={l.forwardCover !== null && l.forwardCover < LOW_COVER_WEEKS} />
           </dl>
           <p className="mt-1 text-xs text-zinc-500">
             The file has one stock total per item. It is split by the warehouses&apos; share of all stock in the store list, which is a share
