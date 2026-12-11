@@ -361,8 +361,8 @@ export default function Dashboard() {
                 setLimit(PAGE_SIZE);
               }}
             />
-            <Tile label="Replenish fast" value={String(counts["Out of stock"] + counts["Replenish fast"])} sub={`${counts["Out of stock"]} out of stock · ${counts["Replenish fast"]} under ${settings.minCoverWeeks} wks`} tone="red" hint="Show only items out of stock or under the minimum cover" onClick={() => setStatuses(["Out of stock", "Replenish fast"])} />
-            <Tile label="To liquidate" value={String(counts.Liquidate)} sub={`${compact(totals.liquidate)} at cost, no sales in 90 days`} tone="violet" hint="Show only items to liquidate" onClick={() => setStatuses(["Liquidate"])} />
+            <Tile label="Replenish fast" value={(counts["Out of stock"] + counts["Replenish fast"]).toLocaleString("en-US")} sub={`${counts["Out of stock"]} out of stock · ${counts["Replenish fast"]} under ${settings.minCoverWeeks} wks`} tone="red" hint="Show only items out of stock or under the minimum cover" onClick={() => setStatuses(["Out of stock", "Replenish fast"])} />
+            <Tile label="To liquidate" value={counts.Liquidate.toLocaleString("en-US")} sub={`${compact(totals.liquidate)} at cost, no sales in 90 days`} tone="violet" hint="Show only items to liquidate" onClick={() => setStatuses(["Liquidate"])} />
           </section>
 
           {/* Status chips */}
@@ -377,7 +377,7 @@ export default function Dashboard() {
                   statuses.includes(s) ? `${STATUS_STYLE[s]} border-transparent` : "border-zinc-300 bg-white text-zinc-500"
                 }`}
               >
-                {s} <span className="font-semibold">{counts[s]}</span>
+                {s} <span className="font-semibold">{counts[s].toLocaleString("en-US")}</span>
               </button>
             ))}
           </section>
@@ -559,8 +559,11 @@ function Tile(props: {
   const tone =
     props.tone === "red" ? "text-red-700" : props.tone === "violet" ? "text-violet-700" : "text-zinc-900";
   return (
-    <button onClick={props.onClick} title={props.hint} className="rounded-lg border border-zinc-200 bg-white p-4 text-left hover:border-violet-400">
-      <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">{props.label}</div>
+    <button onClick={props.onClick} title={props.hint} className="group rounded-lg border bg-white p-4 text-left transition hover:border-violet-400 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-violet-600 border-zinc-200">
+      <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-zinc-500">
+        {props.label}
+        <span className="normal-case tracking-normal text-violet-700 opacity-0 transition group-hover:opacity-100">View list →</span>
+      </div>
       <div className={`mt-1 text-2xl font-bold tabular-nums ${tone}`}>{props.value}</div>
       <div className="mt-1 text-xs text-zinc-500">{props.sub}</div>
     </button>

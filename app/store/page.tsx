@@ -184,7 +184,7 @@ export default function StorePage() {
   const overWithoutNote = lines.filter((l) => excess(requests[l.code]?.qty ?? 0, l.suggested) !== null && !requests[l.code]?.note.trim()).length;
 
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-8 sm:px-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-violet-700">Store manager</p>
@@ -302,7 +302,7 @@ export default function StorePage() {
             ))}
           </div>
           <p className="mt-2 text-xs text-zinc-500">
-            Your sales are estimated: the item&apos;s sales × your store&apos;s share of the brand. The file has no item-by-store sales yet. Forward cover is the weeks the total stock lasts at 2026&apos;s weekly sales so far (red under {LOW_COVER_WEEKS}
+            Your sales are estimated: the item&apos;s sales × your store&apos;s share of the brand. The file has no item-by-store sales yet. Forward cover is the weeks the total stock lasts at 2026&apos;s weekly sales so far (red under {LOW_COVER_WEEKS}{" "}
             weeks). Total stock is the file&apos;s figure; the warehouse and stores split is estimated from the warehouses&apos; share of all
             stock. Click an item for its details. Requests more than {Math.round((OVER_LIMIT - 1) * 100)}% above the
             suggestion are shown in red: add a reason.
@@ -549,9 +549,14 @@ function Tile({
       onClick={onClick}
       aria-pressed={active}
       title={active ? "Click again to show all items" : hint}
-      className={`rounded-lg border bg-white p-4 text-left transition hover:border-violet-400 ${active ? "border-violet-600 ring-2 ring-violet-200" : "border-zinc-200"}`}
+      className={`group rounded-lg border bg-white p-4 text-left transition hover:border-violet-400 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-violet-600 ${active ? "border-violet-600 ring-2 ring-violet-200" : "border-zinc-200"}`}
     >
-      <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{label}</p>
+      <p className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-zinc-500">
+        {label}
+        <span className={`normal-case tracking-normal text-violet-700 transition ${active ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+          {active ? "Showing ✓" : "Show →"}
+        </span>
+      </p>
       <p className={`mt-1 text-2xl font-bold tabular-nums ${tone ?? "text-zinc-900"}`}>{value}</p>
       <p className="mt-1 text-xs text-zinc-500">{sub}</p>
     </button>

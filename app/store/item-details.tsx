@@ -189,7 +189,7 @@ export default function ItemDetails({
             <tbody className="text-zinc-700">
               <Pair label="Per week, 2026" all={l.annual26 / 52} share={s} fmt={avg} />
               <Pair label="Per month, 2026" all={l.annual26 / 12} share={s} fmt={avg} />
-              <Pair label={`Per year, 2023–25 average${pastYears.length < 3 ? ` (${pastYears.length} yr with sales)` : ""}`} all={pastAvg} share={s} fmt={num} />
+              <Pair label={`Per year, 2023–25 average${pastYears.length === 0 ? " (no sales then)" : pastYears.length < 3 ? ` (${pastYears.length} ${pastYears.length === 1 ? "year" : "years"} with sales)` : ""}`} all={pastAvg} share={s} fmt={num} />
               <Pair label="Forecast per week" all={l.weekly} share={s} fmt={avg} />
               <tr className="border-t border-zinc-100 font-semibold text-zinc-900">
                 <td className="py-1.5">Can sell in the next {windowWeeks} weeks</td>
@@ -206,10 +206,32 @@ export default function ItemDetails({
         <section className="mt-6">
           <h3 className="text-sm font-semibold text-zinc-900">Stock</h3>
           <dl className="mt-2 grid grid-cols-3 gap-4 text-sm">
-            <Fact label="Warehouse (est.)" value={l.warehouseStock === null ? "–" : num(l.warehouseStock)} />
-            <Fact label="Stores (est.)" value={l.storesStock === null ? "–" : num(l.storesStock)} />
-            <Fact label="Total" value={num(l.stock)} warn={l.stock <= 0} />
-            <Fact label="Forward cover" value={coverText(l.forwardCover)} hint="stock ÷ 2026 weekly sales" warn={l.forwardCover !== null && l.forwardCover < LOW_COVER_WEEKS} />
+            <Fact
+              label="Warehouse (est.)"
+              value={l.warehouseStock === null ? "–" : num(l.warehouseStock)}
+              explain={<>Total stock {num(l.stock)} × the warehouses&apos; share of all stock in the store list. An estimate until stock per location is in the file.</>}
+            />
+            <Fact
+              label="Stores (est.)"
+              value={l.storesStock === null ? "–" : num(l.storesStock)}
+              explain={<>Total stock {num(l.stock)} minus the warehouse estimate: the stock spread across all stores.</>}
+            />
+            <Fact label="Total" value={num(l.stock)} warn={l.stock <= 0} explain={<>All stock of this item in the file, in every location.</>} />
+            <Fact
+              label="Forward cover"
+              value={coverText(l.forwardCover)}
+              hint="stock ÷ 2026 weekly sales"
+              warn={l.forwardCover !== null && l.forwardCover < LOW_COVER_WEEKS}
+              explain={
+                l.forwardCover === null ? (
+                  <>Nothing sold in 2026, so there is no cover to work out.</>
+                ) : (
+                  <>
+                    {num(l.stock)} in stock ÷ {avg(l.annual26 / 52)} sold a week in 2026 so far = {coverText(l.forwardCover)}.
+                  </>
+                )
+              }
+            />
           </dl>
           <p className="mt-1 text-xs text-zinc-500">
             The file has one stock total per item. It is split by the warehouses&apos; share of all stock in the store list, which is a share
