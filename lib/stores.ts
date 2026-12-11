@@ -12,6 +12,8 @@ export type Store = {
   segment: string;
   /** Sales value in 2026 so far, from the unit-wise sheet (used to sort the store list). */
   sales26?: number;
+  /** The unit's share of all stock (0.1 = 10%), from the "STK Cont.%" column. */
+  stockShare?: number;
 };
 
 /** Units sold in 2026 per store per brand: store code → brand → units. */
@@ -29,6 +31,7 @@ export function parseStores(rows: unknown[][]): Store[] | null {
   const name = header.indexOf("Unit");
   const segment = header.indexOf("Unit Segment");
   const sales = header.indexOf("Sales 2026");
+  const stock = header.indexOf("STK Cont.%");
   if (name < 0) return null;
   const seen = new Set<string>();
   const stores: Store[] = [];
@@ -38,9 +41,30 @@ export function parseStores(rows: unknown[][]): Store[] | null {
     seen.add(c);
     const store: Store = { code: c, name: String(r[name] ?? "").trim(), segment: segment >= 0 ? String(r[segment] ?? "").trim() : "" };
     if (sales >= 0 && typeof r[sales] === "number" && Number.isFinite(r[sales])) store.sales26 = r[sales] as number;
+    if (stock >= 0 && typeof r[stock] === "number" && Number.isFinite(r[stock]) && (r[stock] as number) >= 0) store.stockShare = r[stock] as number;
     stores.push(store);
   }
   return stores;
+}
+
+/** A warehouse unit: its segment starts with "WH" or its name says warehouse. */
+export const isWarehouse = (s: Store) => /^wh/i.test(s.segment) || /warehouse/i.test(s.name);
+
+/**
+ * The share of stock held in warehouses (0.74 = 74%), from each unit's share
+ * of all stock. The file has one stock total per item, so this one share is
+ * used to split every item's stock: an estimate until the item × location
+ * export arrives. Null when the file has no stock shares.
+ */
+export function warehouseShare(stores: Store[]): number | null {
+  let all = 0;
+  let wh = 0;
+  for (const s of stores) {
+    if (!s.stockShare) continue;
+    all += s.stockShare;
+    if (isWarehouse(s)) wh += s.stockShare;
+  }
+  return all > 0 ? wh / all : null;
 }
 
 const norm = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");

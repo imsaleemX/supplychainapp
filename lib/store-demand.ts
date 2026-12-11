@@ -21,10 +21,21 @@ export type DemandLine = {
   /** Estimated units this store sold (item units × share). */
   myQty25: number;
   myQty26: number;
-  /** Units sold by all stores. */
+  /** Units sold by all stores: 2023, 2024, 2025 and 2026 so far. */
+  allQty: [number, number, number, number];
   allQty26: number;
+  /** 2026 scaled up to a full year, and the 2027 forecast (all stores). */
+  annual26: number;
+  forecast27: number;
+  /** Last year's growth, repeated for the forecast (0.1 = +10%). */
+  growth: number;
+  /** Forecast units per week, all stores. */
+  weekly: number;
   /** Stock in the warehouse and all other locations (the file has one total). */
   stock: number;
+  /** Estimated split of that total (null when the file has no stock shares). */
+  warehouseStock: number | null;
+  storesStock: number | null;
   /** System suggestion for this store for the order window. */
   suggested: number;
 };
@@ -35,7 +46,14 @@ export type DemandLine = {
  * demand (same rule as the rest of the app: 2026 pace × last year's growth)
  * × the store's share × the order window in weeks.
  */
-export function storeLines(items: Item[], shares: Record<string, number>, dataDate: Date, windowWeeks: number): DemandLine[] {
+export function storeLines(
+  items: Item[],
+  shares: Record<string, number>,
+  dataDate: Date,
+  windowWeeks: number,
+  /** Share of stock in warehouses (see warehouseShare), or null. */
+  whShare: number | null = null,
+): DemandLine[] {
   const lines: DemandLine[] = [];
   for (const i of items) {
     const share = shares[i.brand ?? ""] ?? 0;
@@ -54,8 +72,15 @@ export function storeLines(items: Item[], shares: Record<string, number>, dataDa
       share,
       myQty25: Math.round(Math.max(i.qty25, 0) * share),
       myQty26: Math.round(Math.max(i.qty26, 0) * share),
+      allQty: [Math.max(i.qty23, 0), Math.max(i.qty24, 0), Math.max(i.qty25, 0), Math.max(i.qty26, 0)],
       allQty26: Math.max(i.qty26, 0),
+      annual26: annual,
+      forecast27: annual * (1 + growth),
+      growth,
+      weekly,
       stock,
+      warehouseStock: whShare === null ? null : Math.round(stock * whShare),
+      storesStock: whShare === null ? null : stock - Math.round(stock * whShare),
       suggested: Math.max(0, Math.round(weekly * share * windowWeeks)),
     });
   }

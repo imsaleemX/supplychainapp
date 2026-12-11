@@ -9,11 +9,10 @@
 import { useMemo, useState } from "react";
 import { isoToDate, resolveDataDate } from "@/lib/settings";
 import { excess, OVER_LIMIT, storeLines, type DemandLine } from "@/lib/store-demand";
-import { storeShares } from "@/lib/stores";
+import { storeShares, warehouseShare } from "@/lib/stores";
 import {
   chooseStore,
   removeRequests,
-  setRequest,
   sharedEnabled,
   submitDemand,
   useChosenStore,
@@ -21,6 +20,8 @@ import {
   useDemand,
   useSettings,
 } from "@/lib/store";
+import ItemDetails from "./item-details";
+import { useRequestEditor } from "./request-editor";
 
 const PAGE = 100;
 const num = (n: number) => Math.round(n).toLocaleString();
@@ -36,6 +37,7 @@ export default function StorePage() {
   const [show, setShow] = useState<"all" | "suggested" | "requested" | "over">("all");
   const [limit, setLimit] = useState(PAGE);
   const [submitError, setSubmitError] = useState(false);
+  const [openCode, setOpenCode] = useState<string | null>(null);
 
   const ready = data.status === "ready" ? data : null;
   // Everything the page shows, worked out once per data, store and window.
@@ -49,7 +51,7 @@ export default function StorePage() {
       stores: list,
       store: chosen,
       shares: brandShares,
-      lines: ready && date && chosen ? storeLines(ready.items, brandShares, date, windowWeeks) : [],
+      lines: ready && date && chosen ? storeLines(ready.items, brandShares, date, windowWeeks, warehouseShare(list)) : [],
       dataDate: date,
     };
   }, [ready, settings, storeCode, windowWeeks]);
@@ -100,6 +102,8 @@ export default function StorePage() {
   // counted above, so the store must remove them before submitting.
   const listed = new Set(lines.map((l) => l.code));
   const unlisted = Object.keys(requests).filter((code) => !listed.has(code));
+  const openLine = openCode ? (lines.find((l) => l.code === openCode) ?? null) : null;
+  const closePanel = () => setOpenCode(null);
   const overWithoutNote = lines.filter((l) => excess(requests[l.code]?.qty ?? 0, l.suggested) !== null && !requests[l.code]?.note.trim()).length;
 
   return (
@@ -175,7 +179,8 @@ export default function StorePage() {
 
           <p className="mt-4 text-xs text-zinc-500">
             Your sales are estimated: the item&apos;s sales × your store&apos;s share of the brand ({brands.map((b) => `${b} ${(shares[b] * 100).toFixed(1)}%`).join(", ")}). The file has no
-            item-by-store sales yet. Stock is the total in the warehouse and all locations. Requests more than {Math.round((OVER_LIMIT - 1) * 100)}% above the
+            item-by-store sales yet. Total stock is the file&apos;s figure; the warehouse and stores split is estimated from the warehouses&apos; share of all
+            stock. Click an item for its details. Requests more than {Math.round((OVER_LIMIT - 1) * 100)}% above the
             suggestion are shown in red: add a reason.
           </p>
 
@@ -245,7 +250,9 @@ export default function StorePage() {
                   <th className="px-3 py-2 text-right" title="Estimated from your share of the brand">My sales &apos;25</th>
                   <th className="px-3 py-2 text-right" title="Estimated from your share of the brand">My sales &apos;26</th>
                   <th className="px-3 py-2 text-right">All stores &apos;26</th>
-                  <th className="px-3 py-2 text-right">Stock (all locations)</th>
+                  <th className="px-3 py-2 text-right" title="Estimated: total × the warehouses' share of all stock">Warehouse SOH (est.)</th>
+                  <th className="px-3 py-2 text-right" title="Estimated: total × the stores' share of all stock">Stores stock (est.)</th>
+                  <th className="px-3 py-2 text-right">Total stock</th>
                   <th className="px-3 py-2 text-right">Suggested</th>
                   <th className="px-3 py-2 text-right">My qty</th>
                   <th className="px-3 py-2">Reason / note</th>
@@ -253,7 +260,7 @@ export default function StorePage() {
               </thead>
               <tbody>
                 {visible.slice(0, limit).map((l) => (
-                  <Row key={`${store.code}-${l.code}`} line={l} store={store.code} request={requests[l.code]} />
+                  <Row key={`${store.code}-${l.code}`} line={l} store={store.code} request={requests[l.code]} onOpen={() => setOpenCode(l.code)} />
                 ))}
               </tbody>
             </table>
@@ -264,67 +271,61 @@ export default function StorePage() {
               Show more ({num(visible.length - limit)} more items)
             </button>
           )}
+          {openLine && dataDate && (
+            <ItemDetails
+              key={`${store.code}-${openLine.code}`}
+              line={openLine}
+              store={store.code}
+              storeName={`${store.code} · ${store.name}`}
+              request={requests[openLine.code]}
+              dataDate={dataDate}
+              windowWeeks={windowWeeks}
+              onClose={closePanel}
+            />
+          )}
         </>
       )}
     </main>
   );
 }
 
-/** A typed qty as a whole number of units, 0 or more. */
-const toQty = (text: string) => Math.max(0, Math.round(Number(text) || 0));
-
-function Row({ line: l, store, request }: { line: DemandLine; store: string; request?: { qty: number; note: string } }) {
-  const saved = request?.qty ?? 0;
-  // What is in the box while typing; it is tidied to the saved number on leaving it.
-  const [draft, setDraft] = useState(saved ? String(saved) : "");
-  const qty = toQty(draft);
-  const over = excess(qty, l.suggested);
-  const save = (nextQty: number, note: string) => setRequest(store, l.code, nextQty, note);
+function Row({
+  line: l,
+  store,
+  request,
+  onOpen,
+}: {
+  line: DemandLine;
+  store: string;
+  request?: { qty: number; note: string };
+  onOpen: () => void;
+}) {
+  const { qty, over, qtyInput, overText, noteInput } = useRequestEditor(store, l, request);
+  const stockCell = (n: number | null) => (n === null ? "–" : num(n));
   return (
     <tr className={`border-t border-zinc-100 ${over !== null ? "bg-red-50" : qty > 0 ? "bg-violet-50/40" : ""}`}>
       <td className="max-w-80 px-3 py-2">
-        <div className="truncate font-medium text-zinc-900" title={l.name}>{l.name}</div>
-        <div className="truncate text-xs text-zinc-500">
-          {l.code} · {l.brand}
-          {l.collection && ` · ${l.collection}`}
-        </div>
+        <button onClick={onOpen} className="block w-full text-left" title="Show the item's details">
+          <span className="block truncate font-medium text-zinc-900 hover:text-violet-700 hover:underline">{l.name}</span>
+          <span className="block truncate text-xs text-zinc-500">
+            {l.code} · {l.brand}
+            {l.collection && ` · ${l.collection}`}
+          </span>
+        </button>
       </td>
       <td className="max-w-48 truncate px-3 py-2 text-zinc-600" title={l.vendor}>{l.vendor}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{num(l.myQty25)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-900">{num(l.myQty26)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{num(l.allQty26)}</td>
-      <td className={`px-3 py-2 text-right tabular-nums ${l.stock <= 0 ? "text-red-700" : "text-zinc-600"}`}>{num(l.stock)}</td>
+      <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{stockCell(l.warehouseStock)}</td>
+      <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{stockCell(l.storesStock)}</td>
+      <td className={`px-3 py-2 text-right tabular-nums ${l.stock <= 0 ? "text-red-700" : "text-zinc-900"}`}>{num(l.stock)}</td>
       <td className="px-3 py-2 text-right font-medium tabular-nums text-zinc-900">{num(l.suggested)}</td>
       <td className="px-3 py-2 text-right">
-        <input
-          type="number"
-          min={0}
-          step={1}
-          value={draft}
-          aria-label={`My qty for ${l.name}`}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => {
-            setDraft(qty ? String(qty) : "");
-            if (qty !== saved) save(qty, request?.note ?? "");
-          }}
-          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-          className={`w-24 rounded-md border px-2 py-1 text-right tabular-nums ${over !== null ? "border-red-400 text-red-800" : "border-zinc-300"}`}
-        />
-        {over !== null && <div className="mt-0.5 text-xs text-red-700">+{num(over)} over</div>}
+        {qtyInput}
+        {overText}
       </td>
-      <td className="px-3 py-2">
-        <input
-          defaultValue={request?.note ?? ""}
-          placeholder={over !== null ? "Why more? (required)" : ""}
-          aria-label={`Note for ${l.name}`}
-          // Enabled as soon as a qty is typed, so Tab goes straight to the reason.
-          disabled={qty <= 0}
-          onBlur={(e) => {
-            if (qty > 0 && (qty !== saved || e.target.value !== (request?.note ?? ""))) save(qty, e.target.value);
-          }}
-          className={`w-48 rounded-md border px-2 py-1 disabled:bg-zinc-50 ${over !== null && !request?.note.trim() ? "border-red-400" : "border-zinc-300"}`}
-        />
-      </td>
+      <td className="px-3 py-2">{noteInput}</td>
     </tr>
   );
 }

@@ -1,0 +1,203 @@
+"use client";
+
+// Item details for a store (issue #39): yearly sales for all stores and for
+// this store, averages, what can sell, stock split and the store's request.
+// Quantities only: no prices, costs or values.
+
+import { useEffect, useRef } from "react";
+import { Fact, SalesChart, shortDate } from "@/app/item-panel";
+import type { DemandLine } from "@/lib/store-demand";
+import { useRequestEditor } from "./request-editor";
+
+const num = (n: number) => Math.round(n).toLocaleString();
+const avg = (n: number) => (n > 0 && n < 10 ? n.toFixed(1) : num(n));
+
+export default function ItemDetails({
+  line: l,
+  store,
+  storeName,
+  request,
+  dataDate,
+  windowWeeks,
+  onClose,
+}: {
+  line: DemandLine;
+  store: string;
+  storeName: string;
+  request?: { qty: number; note: string };
+  dataDate: Date;
+  windowWeeks: number;
+  onClose: () => void;
+}) {
+  // Close with Esc; focus starts on the close button; the page behind does not scroll.
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  useEffect(() => {
+    closeRef.current?.focus();
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, []);
+
+  const editor = useRequestEditor(store, l, request);
+  const s = l.share;
+  const [q23, q24, q25, q26] = l.allQty;
+  const growth = Math.round(l.growth * 100);
+  // Average of the full years that had sales (2023–2025).
+  const pastYears = [q23, q24, q25].filter((q) => q > 0);
+  const pastAvg = pastYears.length ? pastYears.reduce((a, b) => a + b, 0) / pastYears.length : 0;
+  const rows: { label: string; all: number; hint?: string; strong?: boolean }[] = [
+    { label: "2023", all: q23 },
+    { label: "2024", all: q24 },
+    { label: "2025", all: q25 },
+    { label: `2026 so far (to ${shortDate(dataDate)})`, all: q26 },
+    { label: "2026 full year (est.)", all: l.annual26 },
+    { label: "2027 forecast", all: l.forecast27, strong: true },
+  ];
+
+  return (
+    <>
+      <div className="fixed inset-0 z-20 bg-zinc-900/20" onClick={onClose} aria-hidden="true" />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={l.name}
+        className="fixed inset-y-0 right-0 z-30 w-full max-w-lg overflow-y-auto border-l border-zinc-200 bg-white p-6 shadow-xl"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs text-zinc-500">
+              {l.brand} · {l.vendor}
+            </p>
+            <h2 className="mt-0.5 text-lg font-semibold text-zinc-900">{l.name}</h2>
+            <p className="font-mono text-xs text-zinc-400">{l.code}</p>
+            {l.collection && <p className="mt-0.5 text-xs text-zinc-500">Collection {l.collection}</p>}
+          </div>
+          <button ref={closeRef} onClick={onClose} aria-label="Close" title="Close (Esc)" className="rounded-md px-2 py-1 text-zinc-500 hover:bg-zinc-100">
+            ✕
+          </button>
+        </div>
+
+        <section className="mt-6">
+          <div className="flex items-baseline justify-between">
+            <h3 className="text-sm font-semibold text-zinc-900">Yearly sales, all stores (units)</h3>
+            <span className={`text-xs ${growth > 0 ? "text-emerald-700" : growth < 0 ? "text-red-700" : "text-zinc-500"}`}>
+              2027: {growth > 0 ? "+" : ""}
+              {growth}% (last year&apos;s growth)
+            </span>
+          </div>
+          <SalesChart
+            years={[
+              { year: "2023", value: q23 },
+              { year: "2024", value: q24 },
+              { year: "2025", value: q25 },
+              { year: "2026", value: l.annual26, ytd: q26, note: "annualised" },
+              { year: "2027", value: l.forecast27, note: "forecast", forecast: true },
+            ]}
+          />
+        </section>
+
+        <section className="mt-4">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-zinc-500">
+              <tr>
+                <th className="py-1 font-medium">Units sold</th>
+                <th className="py-1 text-right font-medium">All stores</th>
+                <th className="py-1 text-right font-medium" title={`Estimated: all stores × your ${(s * 100).toFixed(1)}% share of ${l.brand}`}>
+                  Your store (est.)
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.label} className={`border-t border-zinc-100 ${r.strong ? "font-semibold text-emerald-800" : "text-zinc-700"}`}>
+                  <td className="py-1.5">{r.label}</td>
+                  <td className="py-1.5 text-right tabular-nums">{num(r.all)}</td>
+                  <td className="py-1.5 text-right tabular-nums">{num(r.all * s)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-1 text-xs text-zinc-500">
+            Your store&apos;s units are estimated: all stores × your share of {l.brand} in 2026 ({(s * 100).toFixed(1)}%). The file has no item-by-store
+            sales yet.
+          </p>
+        </section>
+
+        <section className="mt-6">
+          <h3 className="text-sm font-semibold text-zinc-900">Average sales and what can sell</h3>
+          <table className="mt-2 w-full text-sm">
+            <thead className="text-left text-xs text-zinc-500">
+              <tr>
+                <th className="py-1 font-medium" />
+                <th className="py-1 text-right font-medium">All stores</th>
+                <th className="py-1 text-right font-medium">Your store (est.)</th>
+              </tr>
+            </thead>
+            <tbody className="text-zinc-700">
+              <Pair label="Per week, 2026" all={l.annual26 / 52} share={s} fmt={avg} />
+              <Pair label="Per month, 2026" all={l.annual26 / 12} share={s} fmt={avg} />
+              <Pair label={`Per year, 2023–25 average${pastYears.length < 3 ? ` (${pastYears.length} yr with sales)` : ""}`} all={pastAvg} share={s} fmt={num} />
+              <Pair label="Forecast per week" all={l.weekly} share={s} fmt={avg} />
+              <tr className="border-t border-zinc-100 font-semibold text-zinc-900">
+                <td className="py-1.5">Can sell in the next {windowWeeks} weeks</td>
+                <td className="py-1.5 text-right tabular-nums">{num(l.weekly * windowWeeks)}</td>
+                <td className="py-1.5 text-right tabular-nums text-violet-800">{num(l.suggested)}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="mt-1 text-xs text-zinc-500">
+            Forecast = 2026 pace × last year&apos;s growth. &quot;Can sell&quot; for your store is your suggested qty.
+          </p>
+        </section>
+
+        <section className="mt-6">
+          <h3 className="text-sm font-semibold text-zinc-900">Stock</h3>
+          <dl className="mt-2 grid grid-cols-3 gap-4 text-sm">
+            <Fact label="Warehouse (est.)" value={l.warehouseStock === null ? "–" : num(l.warehouseStock)} />
+            <Fact label="Stores (est.)" value={l.storesStock === null ? "–" : num(l.storesStock)} />
+            <Fact label="Total" value={num(l.stock)} warn={l.stock <= 0} />
+          </dl>
+          <p className="mt-1 text-xs text-zinc-500">
+            The file has one stock total per item. It is split by the warehouses&apos; share of all stock in the store list; real figures need the
+            item-by-location export.
+          </p>
+        </section>
+
+        <section className="mt-6 rounded-lg border border-violet-200 bg-violet-50/50 p-4">
+          <h3 className="text-sm font-semibold text-zinc-900">Your request for {storeName}</h3>
+          <p className="mt-1 text-sm text-zinc-600">
+            Suggested: <span className="font-semibold text-zinc-900">{num(l.suggested)} units</span> for the next {windowWeeks} weeks
+          </p>
+          <div className="mt-3 flex items-start gap-3">
+            <label className="text-xs text-zinc-500">
+              My qty
+              <div className="mt-1">{editor.qtyInput}</div>
+              {editor.overText}
+            </label>
+            <label className="flex-1 text-xs text-zinc-500">
+              Reason / note
+              <div className="mt-1">{editor.noteInput}</div>
+            </label>
+          </div>
+        </section>
+      </aside>
+    </>
+  );
+}
+
+function Pair({ label, all, share, fmt }: { label: string; all: number; share: number; fmt: (n: number) => string }) {
+  return (
+    <tr className="border-t border-zinc-100">
+      <td className="py-1.5">{label}</td>
+      <td className="py-1.5 text-right tabular-nums">{fmt(all)}</td>
+      <td className="py-1.5 text-right tabular-nums">{fmt(all * share)}</td>
+    </tr>
+  );
+}

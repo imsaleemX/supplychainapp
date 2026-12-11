@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkUpload, makeStoreCopy, parseStoreBrandQty, parseStores, storeShares } from "./stores.ts";
+import { checkUpload, makeStoreCopy, parseStoreBrandQty, parseStores, storeShares, warehouseShare } from "./stores.ts";
 import { packItems, unpackItems } from "./workbook.ts";
 import type { Item } from "./cover.ts";
 
@@ -111,4 +111,19 @@ test("a total column in the monthly unit sheet is not counted as a store", () =>
   ];
   assert.deepEqual(parseStoreBrandQty(rows), { "101": { "Brand A": 10 }, "102": { "Brand A": 30 } });
   assert.equal(storeShares(parseStoreBrandQty(rows)!, "101")["Brand A"], 0.25);
+});
+
+test("the warehouse share of stock comes from each unit's stock share", () => {
+  const rows = [
+    ["Unit Segment", "Unit Code", "Unit", "STK Cont.%"],
+    ["WHS", 801, "Warehouse - City", 0.6],
+    ["Mall", 101, "Store A", 0.2],
+    ["Mall", 802, "Warehouse, Store A", 0.1], // a warehouse by name
+    ["Airport", 102, "Store B", 0.1],
+  ];
+  const stores = parseStores(rows)!;
+  assert.equal(stores[0].stockShare, 0.6);
+  assert.ok(Math.abs(warehouseShare(stores)! - 0.7) < 1e-9);
+  // No stock shares in the file: no split.
+  assert.equal(warehouseShare([{ code: "1", name: "A", segment: "" }]), null);
 });
