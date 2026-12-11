@@ -77,15 +77,23 @@ test("yearly units, forecast and the estimated warehouse / stores stock split", 
   // 2025: 400, 2026: 520 (+30%), stock 101, 70% in warehouses.
   const [line] = storeLines([item({ qty23: 100, qty24: 200, qty25: 400, qty26: 520, stockQty: 101 })], { "Brand A": 0.5 }, yearEnd, 13, 0.7);
   assert.deepEqual(line.allQty, [100, 200, 400, 520]);
-  // 2026 is scaled to a full year (about 520), growth repeats 2025 → 2026 (about +30%).
+  // 2026 is scaled to a full year (about 520). Earlier years are not used: no growth set = 0%.
   assert.ok(Math.abs(line.annual26 - 520) < 2);
-  assert.ok(Math.abs(line.growth - (line.annual26 / 400 - 1)) < 1e-9);
+  assert.equal(line.growth, 0);
   assert.ok(Math.abs(line.forecast27 - line.annual26 * (1 + line.growth)) < 1e-9);
   assert.ok(Math.abs(line.weekly - line.forecast27 / 52) < 1e-9);
   assert.equal(line.warehouseStock, 71);
   assert.equal(line.storesStock, 30);
   // Without stock shares there is no split.
   assert.equal(storeLines([item({ qty26: 5, stockQty: 3 })], { "Brand A": 1 }, yearEnd, 13)[0].warehouseStock, null);
+});
+
+test("store suggestions use the growth set in Settings and the brand's season factor for the window", () => {
+  const base = storeLines([item({ qty25: 400, qty26: 520 })], { "Brand A": 0.5 }, yearEnd, 13)[0];
+  const shaped = storeLines([item({ qty25: 400, qty26: 520 })], { "Brand A": 0.5 }, yearEnd, 13, null, 0.1, (b, w) => (b === "Brand A" && w === 13 ? 2 : 1))[0];
+  assert.ok(Math.abs(shaped.growth - 0.1) < 1e-9);
+  assert.ok(Math.abs(shaped.weekly - base.weekly * 1.1 * 2) < 1e-9);
+  assert.ok(Math.abs(shaped.suggested - Math.round(shaped.weekly * 0.5 * 13)) < 1e-9);
 });
 
 test("monthly averages are 2026 so far, for all stores and the store", () => {

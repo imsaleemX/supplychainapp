@@ -98,7 +98,7 @@ export default function ManagerHome() {
   );
 
   const summary = useMemo(
-    () => (data.status === "ready" && dataDate ? summariseVendors(data.items, settings, dataDate, onOrder) : null),
+    () => (data.status === "ready" && dataDate ? summariseVendors(data.items, settings, dataDate, onOrder, data.brandMonths) : null),
     [data, settings, dataDate, onOrder],
   );
 

@@ -124,7 +124,7 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
             <h3 className="text-sm font-semibold text-zinc-900">Yearly sales (units)</h3>
             <span className={`text-xs ${growth > 0 ? "text-emerald-700" : growth < 0 ? "text-red-700" : "text-zinc-500"}`}>
               2027: {growth > 0 ? "+" : ""}
-              {growth}% (last year&apos;s growth)
+              {growth}% (growth set in Settings)
             </span>
           </div>
           <SalesChart
@@ -137,11 +137,8 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
             ]}
           />
           <p className="mt-1 text-xs text-zinc-500">
-            2026 is scaled up to a full year: {num(item.qty26)} sold by {shortDate(isoToDate(dataDate))}. 2027 repeats last
-            year&apos;s growth (2025 → 2026): 2027 = 2026 × (1 {growth >= 0 ? "+" : "−"} {Math.abs(growth)}%).
-            {growth === 0 && item.qty25 <= 0 && " No sales in 2025, so no growth is assumed."}
-            {growth === 0 && item.qty25 > 0 && item.qty26 <= 0 && " No sales in 2026 so far, so no growth is assumed."}
-            {(plan.growth === 1 || plan.growth === -0.5) && " Growth is capped at −50% … +100%."}
+            2026 is scaled up to a full year: {num(item.qty26)} sold by {shortDate(isoToDate(dataDate))}. 2027 = 2026 × (1{" "}
+            {growth >= 0 ? "+" : "−"} {Math.abs(growth)}%), the growth set in Settings. Earlier years are shown for reference only.
           </p>
         </section>
 
@@ -173,7 +170,16 @@ export default function ItemPanel({ r, dataDate, onClose }: { r: RankedItem; dat
             explain={
               <>
                 2026 so far {num(item.qty26)} units → {num(plan.annualised26)} for the full year × (1 {growth >= 0 ? "+" : "−"} {Math.abs(growth)}%) ={" "}
-                {num(plan.forecast27)} for 2027 ÷ 52 weeks = {plan.weeklyDemand.toFixed(1)} a week.
+                {num(plan.forecast27)} for 2027 ÷ 52 weeks = {(plan.forecast27 / 52).toFixed(1)} an average week
+                {Math.abs(plan.seasonFactor - 1) >= 0.005 ? (
+                  <>
+                    {" "}
+                    × {plan.seasonFactor.toFixed(2)} for Ramadan / Hajj over this order&apos;s weeks ={" "}
+                  </>
+                ) : (
+                  " = "
+                )}
+                {plan.weeklyDemand.toFixed(1)} a week.
               </>
             }
           />

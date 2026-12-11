@@ -62,7 +62,7 @@ export default function OverviewView() {
     const date = isoToDate(iso);
     // 2027 = 2026's full-year pace × (1 + the growth % set in Settings). Older years are not used.
     const growth = settings.growthPct / 100;
-    const history = brandHistory(ready.items, date).map((h) => ({ ...h, forecast27: h.full26 * (1 + growth) }));
+    const history = brandHistory(ready.items, date, growth);
     const vendors = mainVendors(ready.items);
     const lead = Object.fromEntries(Object.entries(vendors).map(([b, v]) => [b, leadTimeFor(v, settings).weeks]));
     const seasons = seasonsOf(settings.holyDates);

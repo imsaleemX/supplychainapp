@@ -180,3 +180,56 @@ export function seasonalPlan(monthQty: number[], forecast27: number, dataDate: D
     });
   return { forecast27, months, lift: { ramadan: lift.ramadan, hajj: lift.hajj }, leadTimeWeeks, seasons };
 }
+
+// ---------- seasons in order planning (whole app) ----------
+
+/**
+ * How much a brand sells a week over the next `weeks` weeks compared with an
+ * average week of the coming year, given its season lift. 1 = an average
+ * week; above 1 when the window falls in its strong seasons.
+ */
+export function windowFactor(lift: { ramadan: number; hajj: number }, list: Season[], from: Date, weeks: number): number {
+  const weight = (t: number) => {
+    const s = seasonOn(new Date(t), list);
+    return s ? lift[s.kind] : 1;
+  };
+  const start = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()) + DAY_MS;
+  let year = 0;
+  for (let i = 0; i < 365; i++) year += weight(start + i * DAY_MS);
+  const days = Math.max(1, Math.round(weeks * 7));
+  let window = 0;
+  for (let i = 0; i < days; i++) window += weight(start + i * DAY_MS);
+  return year > 0 ? window / days / (year / 365) : 1;
+}
+
+/**
+ * A lookup of season factors per brand and window length, from the 2026
+ * brand × month sheet. Brands not in the sheet get 1 (no season shape).
+ */
+export function seasonFactors(
+  brandMonths: Record<string, { month: number; qty: number }[]> | null,
+  holy: HolyDates,
+  dataDate: Date,
+): (brand: string | undefined, weeks: number) => number {
+  const list = seasonsOf(holy);
+  const lifts = new Map<string, { ramadan: number; hajj: number }>();
+  const cache = new Map<string, number>();
+  return (brand, weeks) => {
+    const months = brand ? brandMonths?.[brand] : undefined;
+    if (!brand || !months) return 1;
+    const key = `${brand}|${weeks}`;
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    let lift = lifts.get(brand);
+    if (!lift) {
+      const qty = Array(12).fill(0);
+      for (const m of months) if (m.month >= 1 && m.month <= 12) qty[m.month - 1] = m.qty;
+      const l = seasonLift(qty, dataDate, list);
+      lift = { ramadan: l.ramadan, hajj: l.hajj };
+      lifts.set(brand, lift);
+    }
+    const f = windowFactor(lift, list, dataDate, weeks);
+    cache.set(key, f);
+    return f;
+  };
+}

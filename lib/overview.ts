@@ -5,7 +5,7 @@
 // The data date's month is partial (e.g. 1–10 Dec) and is scaled up to a
 // full month, marked as an estimate.
 
-import { annualise, yearlyGrowth, type Item } from "./cover.ts";
+import { annualise, MAX_GROWTH, MIN_GROWTH, type Item } from "./cover.ts";
 import type { BrandMonths } from "./recent-sales.ts";
 import type { Store, StoreBrandQty, StoreMonths } from "./stores.ts";
 
@@ -74,13 +74,14 @@ export type BrandHistory = {
   /** 2026 so far, and scaled to a full year. */
   ytd26: number;
   full26: number;
-  /** Sum of each item's own 2027 forecast (2026 pace × its last year's growth). */
+  /** 2027 forecast: 2026 full-year pace × (1 + the growth set in Settings). */
   forecast27: number;
   items: number;
 };
 
-/** Units per brand per year, from the item list. Same forecast rule as the rest of the app. */
-export function brandHistory(items: Item[], dataDate: Date): BrandHistory[] {
+/** Units per brand per year, from the item list. Same forecast rule as the rest of the app (2026 only × growth). */
+export function brandHistory(items: Item[], dataDate: Date, growthSetting = 0): BrandHistory[] {
+  const growth = Math.min(MAX_GROWTH, Math.max(MIN_GROWTH, growthSetting));
   const by = new Map<string, BrandHistory>();
   for (const i of items) {
     const brand = i.brand ?? "";
@@ -93,7 +94,7 @@ export function brandHistory(items: Item[], dataDate: Date): BrandHistory[] {
     h.y25 += q(i.qty25);
     h.ytd26 += q(i.qty26);
     h.full26 += annual;
-    h.forecast27 += annual * (1 + yearlyGrowth([q(i.qty23), q(i.qty24), q(i.qty25), annual]));
+    h.forecast27 += annual * (1 + growth);
     h.items += 1;
     by.set(brand, h);
   }

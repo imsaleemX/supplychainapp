@@ -23,6 +23,7 @@ import {
   type SortDir,
   type SortKey,
 } from "@/lib/store-demand";
+import { seasonFactors } from "@/lib/seasons";
 import { storeShares, warehouseShare } from "@/lib/stores";
 import {
   chooseStore,
@@ -81,7 +82,18 @@ export default function StorePage() {
       stores: list,
       store: chosen,
       shares: brandShares,
-      lines: ready && date && chosen ? storeLines(ready.items, brandShares, date, windowWeeks, warehouseShare(list)) : [],
+      lines:
+        ready && date && chosen
+          ? storeLines(
+              ready.items,
+              brandShares,
+              date,
+              windowWeeks,
+              warehouseShare(list),
+              settings.growthPct / 100,
+              seasonFactors(ready.brandMonths, settings.holyDates, date),
+            )
+          : [],
       dataDate: date,
     };
   }, [ready, settings, storeCode, windowWeeks]);

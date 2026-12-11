@@ -1,7 +1,7 @@
 // Checks the Ramadan / Hajj season forecast (owner, 11 Dec 2026). Made-up numbers only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_HOLY_DATES, parseHolyDates, seasonalPlan, seasonLift, seasonOn, seasonsOf, type HolyDates } from "./seasons.ts";
+import { DEFAULT_HOLY_DATES, parseHolyDates, seasonalPlan, seasonFactors, seasonLift, seasonOn, seasonsOf, windowFactor, type HolyDates } from "./seasons.ts";
 import { parseSettings } from "./settings.ts";
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
@@ -81,4 +81,20 @@ test("with a mid-year data date only the days seen count, and 2027 still covers 
   const plan = seasonalPlan(months, 3650, day("2026-06-30"), simpleList, 0);
   assert.ok(Math.abs(plan.months.reduce((a, v) => a + v, 0) - 3650) < 1e-6);
   assert.ok(plan.months[9] > 250); // October 2027 still gets a normal share
+});
+
+test("order window factor: above 1 when the window falls in the brand's strong season, 1 without a season shape", () => {
+  const lift = { ramadan: 2, hajj: 1 };
+  // From 31 Dec 2026, the next 13 weeks are all Ramadan season (Jan–Mar 2027) in the simple calendar.
+  const f = windowFactor(lift, simpleList, dataDate, 13);
+  // A whole year of weights: 275 normal days + 90 Ramadan days × 2 = 455 → average 455/365.
+  assert.ok(Math.abs(f - 2 / (455 / 365)) < 0.02);
+  assert.ok(windowFactor(lift, simpleList, day("2026-04-01"), 8) < 1); // Apr–May 2026: no season, while the year ahead has Ramadan 2027
+  assert.equal(windowFactor({ ramadan: 1, hajj: 1 }, simpleList, dataDate, 13), 1);
+  // From the brand × month sheet: a brand not in the sheet has no shape.
+  const full = [31, 28, 93, 30, 31, 30, 31, 31, 30, 31, 30, 31].map((qty, i) => ({ month: i + 1, qty }));
+  const factor = seasonFactors({ "Brand A": full }, simple, dataDate);
+  assert.equal(factor("Brand B", 13), 1);
+  assert.equal(factor(undefined, 13), 1);
+  assert.ok(factor("Brand A", 13) > 1);
 });

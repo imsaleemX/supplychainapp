@@ -59,11 +59,15 @@ test("growth: last year's change is repeated for next year (a drop stays a drop)
   close(yearlyGrowth([0, 807, 2565, 1989]), 1989 / 2565 - 1);
 });
 
-test("growth: proportional to last year, not doubled (owner's example)", () => {
-  // 23 → 1,057 → 2,005: last year +89.7%, so 2027 ≈ 3,804 (not 4,010 = ×2)
+test("growth: proportional to last year, not doubled (owner's example; still used for the year-on-year view)", () => {
+  // 23 → 1,057 → 2,005: last year +89.7%
   close(yearlyGrowth([0, 23, 1057, 2005]), 2005 / 1057 - 1);
+});
+
+test("the order plan uses 2026 only: earlier years don't change the 2027 forecast (owner, 11 Dec 2026)", () => {
   const p = plan(item({ qty24: 23, qty25: 1057, qty26: 2005 * (341 / 365) }), SETTINGS);
-  assert.equal(Math.round(p.forecast27), Math.round((2005 * 2005) / 1057));
+  close(p.forecast27, 2005); // no growth set: 2027 = 2026's full-year pace
+  close(p.growth, 0);
 });
 
 test("growth: no sales in the year before means 0% (new or restarted item)", () => {
@@ -88,12 +92,18 @@ test("only one year of sales means 0% growth", () => {
   assert.equal(yearlyGrowth([0, 0, 0, 0]), 0);
 });
 
-test("forecast 2027 = annualised 2026 × (1 + growth), weekly = forecast ÷ 52", () => {
-  const p = plan(item({ qty24: 100, qty25: 150, qty26: 225 * (341 / 365) }), SETTINGS);
+test("forecast 2027 = annualised 2026 × (1 + the growth set in Settings), weekly = forecast ÷ 52 × season factor", () => {
+  const p = plan(item({ qty24: 100, qty25: 150, qty26: 225 * (341 / 365) }), { ...SETTINGS, growth: 0.2 });
   close(p.annualised26, 225);
-  close(p.growth, 0.5);
-  close(p.forecast27, 337.5);
-  close(p.weeklyDemand, 337.5 / 52);
+  close(p.growth, 0.2);
+  close(p.forecast27, 270);
+  close(p.weeklyDemand, 270 / 52);
+  // A window in the brand's strong season: 1.5 × an average week.
+  const inSeason = plan(item({ qty26: 225 * (341 / 365) }), { ...SETTINGS, growth: 0.2, seasonFactor: 1.5 });
+  close(inSeason.weeklyDemand, (270 / 52) * 1.5);
+  close(inSeason.forecast27, 270); // the year's total doesn't change
+  // Growth is kept between −50% and +100%.
+  close(plan(item({ qty26: 100 }), { ...SETTINGS, growth: 5 }).growth, 1);
 });
 
 test("order quantity: 10/wk, stock 50 → 10 × (19 + 10 + 13) − 50 = 370", () => {

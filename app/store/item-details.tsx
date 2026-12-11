@@ -131,7 +131,7 @@ export default function ItemDetails({
             <h3 className="text-sm font-semibold text-zinc-900">Yearly sales, all stores (units)</h3>
             <span className={`text-xs ${growth > 0 ? "text-emerald-700" : growth < 0 ? "text-red-700" : "text-zinc-500"}`}>
               2027: {growth > 0 ? "+" : ""}
-              {growth}% (last year&apos;s growth)
+              {growth}% (growth set in Settings)
             </span>
           </div>
           <SalesChart
@@ -199,7 +199,8 @@ export default function ItemDetails({
             </tbody>
           </table>
           <p className="mt-1 text-xs text-zinc-500">
-            Forecast = 2026 pace × last year&apos;s growth. &quot;Can sell&quot; for your store is your suggested qty.
+            Forecast = 2026 pace × the growth set in Settings, shaped by Ramadan and Hajj for the weeks you order for. &quot;Can sell&quot; for your store
+            is your suggested qty.
           </p>
         </section>
 

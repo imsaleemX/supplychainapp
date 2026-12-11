@@ -103,7 +103,7 @@ export default function GroupPanel({
             ]}
           />
           <p className="mt-1 text-xs text-zinc-500">
-            {num(qty26)} sold by {shortDate(isoToDate(dataDate))}. 2027 adds up each SKU&apos;s own forecast (its last year&apos;s growth).
+            {num(qty26)} sold by {shortDate(isoToDate(dataDate))}. 2027 adds up each SKU&apos;s forecast (2026 × the growth set in Settings).
           </p>
         </section>
 
@@ -131,7 +131,7 @@ export default function GroupPanel({
             label="Units / week"
             value={weekly ? weekly.toFixed(1) : "–"}
             hint="forecast demand"
-            explain={<>Each SKU&apos;s own forecast a week (2026 pace × its last year&apos;s growth), added up. Open a SKU below to see its numbers.</>}
+            explain={<>Each SKU&apos;s forecast a week (2026 pace × the growth set in Settings, shaped by Ramadan / Hajj over the order&apos;s weeks), added up. Open a SKU below to see its numbers.</>}
           />
           <Fact
             label="Stock lasts"
