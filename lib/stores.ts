@@ -63,7 +63,8 @@ export function parseStoreBrandQty(rows: unknown[][]): StoreBrandQty | null {
     if (!norm(metrics[c]).startsWith("qty")) continue;
     const unit = String(units[c] ?? "").trim();
     const brand = String(brands[c] ?? "").trim();
-    if (!unit || !brand) continue;
+    // A "Total" column is not a store: counting it would halve every store's share.
+    if (!unit || !brand || norm(unit).includes("total")) continue;
     let qty = 0;
     for (const r of rows.slice(brandRow + 1)) {
       if (norm(r[0]) === "month") continue;

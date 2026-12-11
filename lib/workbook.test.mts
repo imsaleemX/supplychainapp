@@ -101,3 +101,19 @@ test("brands A→Z, and items survive saving in the compact form", () => {
   assert.deepEqual(unpackItems(saved), items);
   assert.deepEqual(unpackItems(JSON.parse(JSON.stringify(items))), items); // older saves
 });
+
+test("store units are kept only for stores in the store list", () => {
+  const storeList = [["Unit Code", "Unit", "Unit Segment"], [101, "Demo Store 1", "Mall"], [102, "Demo Store 2", "Mall"]];
+  const unitRows = [
+    ["Unit Code", 101, 102, 999],
+    [null, "QTY'26", "QTY'26", "QTY'26"],
+    ["Brand", "Demo Brand A", "Demo Brand A", "Demo Brand A"],
+    ["Jan", 10, 30, 40],
+  ];
+  const book = readWorkbook([
+    { name: "Items", rows: itemRows },
+    { name: "Stores", rows: storeList },
+    { name: "Units", rows: unitRows },
+  ]);
+  assert.deepEqual(book.storeBrandQty, { "101": { "Demo Brand A": 10 }, "102": { "Demo Brand A": 30 } });
+});

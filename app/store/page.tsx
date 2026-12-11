@@ -12,6 +12,7 @@ import { excess, OVER_LIMIT, storeLines, type DemandLine } from "@/lib/store-dem
 import { storeShares } from "@/lib/stores";
 import {
   chooseStore,
+  removeRequests,
   setRequest,
   sharedEnabled,
   submitDemand,
@@ -61,7 +62,12 @@ export default function StorePage() {
   if (data.status === "loading") return <Page>Loading…</Page>;
   if (!ready) return <Page>No data loaded yet. Upload the Excel file on the Vendors page first.</Page>;
   if (!stores.length) {
-    return <Page>This file has no store list (the &quot;Unitwise Sales Contri%&quot; sheet). Upload the multi-brand export.</Page>;
+    return (
+      <Page>
+        No store list in the saved data (the &quot;Unitwise Sales Contri%&quot; sheet). If you uploaded the multi-brand export before the store view was
+        added, upload it again on the Vendors page. Otherwise, upload the multi-brand export.
+      </Page>
+    );
   }
 
   const brands = Object.keys(shares).sort();
@@ -90,6 +96,10 @@ export default function StorePage() {
     },
     { suggested: 0, requested: 0, lines: 0, over: 0, overUnits: 0 },
   );
+  // Requests for items no longer listed (for example after a new upload): not
+  // counted above, so the store must remove them before submitting.
+  const listed = new Set(lines.map((l) => l.code));
+  const unlisted = Object.keys(requests).filter((code) => !listed.has(code));
   const overWithoutNote = lines.filter((l) => excess(requests[l.code]?.qty ?? 0, l.suggested) !== null && !requests[l.code]?.note.trim()).length;
 
   return (
@@ -196,9 +206,9 @@ export default function StorePage() {
             <button
               onClick={() => {
                 // Every request above the suggestion needs a reason first.
-                if (overWithoutNote > 0) {
+                if (overWithoutNote > 0 || unlisted.length > 0) {
                   setSubmitError(true);
-                  setShow("over");
+                  if (overWithoutNote > 0) setShow("over");
                   return;
                 }
                 setSubmitError(false);
@@ -210,6 +220,15 @@ export default function StorePage() {
               {mine?.submittedAt ? "Submit again" : "Submit demand"}
             </button>
           </div>
+          {unlisted.length > 0 && (
+            <p className={`mt-2 text-sm text-red-700 ${submitError ? "font-semibold" : ""}`}>
+              {unlisted.length} earlier {unlisted.length === 1 ? "request is" : "requests are"} for items no longer in your list ({unlisted.slice(0, 5).join(", ")}
+              {unlisted.length > 5 ? ", …" : ""}).{" "}
+              <button onClick={() => removeRequests(store.code, unlisted)} className="font-medium underline hover:text-red-900">
+                Remove {unlisted.length === 1 ? "it" : "them"}
+              </button>
+            </p>
+          )}
           {overWithoutNote > 0 && (
             <p className={`mt-2 text-sm text-red-700 ${submitError ? "font-semibold" : ""}`}>
               {overWithoutNote} {overWithoutNote === 1 ? "request is" : "requests are"} above the suggestion without a reason.
@@ -251,8 +270,14 @@ export default function StorePage() {
   );
 }
 
+/** A typed qty as a whole number of units, 0 or more. */
+const toQty = (text: string) => Math.max(0, Math.round(Number(text) || 0));
+
 function Row({ line: l, store, request }: { line: DemandLine; store: string; request?: { qty: number; note: string } }) {
-  const qty = request?.qty ?? 0;
+  const saved = request?.qty ?? 0;
+  // What is in the box while typing; it is tidied to the saved number on leaving it.
+  const [draft, setDraft] = useState(saved ? String(saved) : "");
+  const qty = toQty(draft);
   const over = excess(qty, l.suggested);
   const save = (nextQty: number, note: string) => setRequest(store, l.code, nextQty, note);
   return (
@@ -275,11 +300,12 @@ function Row({ line: l, store, request }: { line: DemandLine; store: string; req
           type="number"
           min={0}
           step={1}
-          defaultValue={qty || ""}
+          value={draft}
           aria-label={`My qty for ${l.name}`}
-          onBlur={(e) => {
-            const v = Math.max(0, Math.round(Number(e.target.value) || 0));
-            if (v !== qty) save(v, request?.note ?? "");
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => {
+            setDraft(qty ? String(qty) : "");
+            if (qty !== saved) save(qty, request?.note ?? "");
           }}
           onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
           className={`w-24 rounded-md border px-2 py-1 text-right tabular-nums ${over !== null ? "border-red-400 text-red-800" : "border-zinc-300"}`}
@@ -291,9 +317,10 @@ function Row({ line: l, store, request }: { line: DemandLine; store: string; req
           defaultValue={request?.note ?? ""}
           placeholder={over !== null ? "Why more? (required)" : ""}
           aria-label={`Note for ${l.name}`}
+          // Enabled as soon as a qty is typed, so Tab goes straight to the reason.
           disabled={qty <= 0}
           onBlur={(e) => {
-            if (qty > 0 && e.target.value !== (request?.note ?? "")) save(qty, e.target.value);
+            if (qty > 0 && (qty !== saved || e.target.value !== (request?.note ?? ""))) save(qty, e.target.value);
           }}
           className={`w-48 rounded-md border px-2 py-1 disabled:bg-zinc-50 ${over !== null && !request?.note.trim() ? "border-red-400" : "border-zinc-300"}`}
         />

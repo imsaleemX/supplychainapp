@@ -103,3 +103,12 @@ export function withRequest(all: AllDemand, store: string, code: string, qty: nu
   else delete requests[code];
   return { ...all, [store]: { requests, submittedAt: null } };
 }
+
+/** Removes a store's requests for the given items (for example items no longer in the file). */
+export function withoutRequests(all: AllDemand, store: string, codes: string[]): AllDemand {
+  const current = all[store];
+  if (!current || !codes.some((c) => c in current.requests)) return all;
+  const requests = { ...current.requests };
+  for (const c of codes) delete requests[c];
+  return { ...all, [store]: { requests, submittedAt: null } };
+}

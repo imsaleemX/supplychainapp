@@ -9,7 +9,7 @@ import type { Item } from "./cover.ts";
 import { withRecentSales, type BrandMonths } from "./recent-sales.ts";
 import { brandsOf, packItems, readWorkbook, unpackItems, type Workbook } from "./workbook.ts";
 import type { Store, StoreBrandQty } from "./stores.ts";
-import { parseDemand, withRequest, type AllDemand } from "./store-demand.ts";
+import { parseDemand, withoutRequests, withRequest, type AllDemand } from "./store-demand.ts";
 import { createStore } from "./create-store.ts";
 import { isCommercial, loadDataset, loadShared, saveDatasets, saveShared, sharedEnabled, sharedErrorStore, whenSessionKnown } from "./shared.ts";
 import type { PackedItems } from "./workbook.ts";
@@ -536,6 +536,12 @@ export function useDemand(): AllDemand {
 export function setRequest(store: string, code: string, qty: number, note: string) {
   demandStore.load();
   saveDemand(withRequest(demandStore.get(), store, code, qty, note, new Date().toISOString()));
+}
+
+/** Removes a store's requests for items that are no longer in the file. */
+export function removeRequests(store: string, codes: string[]) {
+  demandStore.load();
+  saveDemand(withoutRequests(demandStore.get(), store, codes));
 }
 
 /** Marks a store's demand as submitted to the commercial team. */

@@ -101,3 +101,14 @@ test("reads each store's 2026 units per brand from the monthly unit sheet", () =
 test("the brand × month sheet is not mistaken for the store sheet", () => {
   assert.equal(parseStoreBrandQty([["Brand", "A"], ["Month", "A"], ["Jan", 1]]), null);
 });
+
+test("a total column in the monthly unit sheet is not counted as a store", () => {
+  const rows = [
+    ["Unit Code", 101, 102, "Grand Total"],
+    [null, "QTY'26", "QTY'26", "QTY'26"],
+    ["Brand", "Brand A", "Brand A", "Brand A"],
+    ["Jan", 10, 30, 40],
+  ];
+  assert.deepEqual(parseStoreBrandQty(rows), { "101": { "Brand A": 10 }, "102": { "Brand A": 30 } });
+  assert.equal(storeShares(parseStoreBrandQty(rows)!, "101")["Brand A"], 0.25);
+});

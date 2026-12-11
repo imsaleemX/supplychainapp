@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { excess, parseDemand, storeLines, withRequest } from "./store-demand.ts";
+import { excess, parseDemand, storeLines, withoutRequests, withRequest } from "./store-demand.ts";
 import type { Item } from "./cover.ts";
 
 const item = (over: Partial<Item>): Item => ({
@@ -59,4 +59,16 @@ test("broken saved demand is ignored line by line", () => {
     "102": "junk",
   });
   assert.deepEqual(parsed, { "101": { requests: { C1: { qty: 3, note: "x", updatedAt: "t" } }, submittedAt: null } });
+});
+
+test("removing requests for items no longer in the file re-opens the demand", () => {
+  let all = withRequest({}, "101", "C1", 10, "", "2026-12-11T10:00:00Z");
+  all = withRequest(all, "101", "C2", 5, "", "2026-12-11T10:01:00Z");
+  all = { ...all, "101": { ...all["101"], submittedAt: "2026-12-11T11:00:00Z" } };
+  const after = withoutRequests(all, "101", ["C2", "C9"]);
+  assert.deepEqual(Object.keys(after["101"].requests), ["C1"]);
+  assert.equal(after["101"].submittedAt, null);
+  // Nothing to remove: unchanged.
+  assert.equal(withoutRequests(all, "101", ["C9"]), all);
+  assert.equal(withoutRequests(all, "999", ["C1"]), all);
 });
