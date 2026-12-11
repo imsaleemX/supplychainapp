@@ -40,7 +40,13 @@ export default function StorePage() {
   const [limit, setLimit] = useState(PAGE);
   const [submitError, setSubmitError] = useState(false);
   const [openCode, setOpenCode] = useState<string | null>(null);
-  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: "suggested", dir: "desc" });
+  // `requested` is the store's qty per item when "My qty" was clicked: rows
+  // keep their place while qtys are typed, until a header is clicked again.
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir; requested: Record<string, number> }>({
+    key: "suggested",
+    dir: "desc",
+    requested: {},
+  });
 
   const ready = data.status === "ready" ? data : null;
   // Everything the page shows, worked out once per data, store and window.
@@ -58,6 +64,8 @@ export default function StorePage() {
       dataDate: date,
     };
   }, [ready, settings, storeCode, windowWeeks]);
+  // Sorted once per list and sort choice, not on every key typed in the search box.
+  const sorted = useMemo(() => sortLines(lines, sort.key, sort.dir, sort.requested), [lines, sort]);
   const mine = store ? demand[store.code] : undefined;
   const requests = mine?.requests ?? {};
 
@@ -77,7 +85,7 @@ export default function StorePage() {
 
   const brands = Object.keys(shares).sort();
   const q = search.trim().toLowerCase();
-  const filtered = lines.filter((l) => {
+  const visible = sorted.filter((l) => {
     if (brand && l.brand !== brand) return false;
     if (q && !`${l.name} ${l.code} ${l.collection} ${l.vendor}`.toLowerCase().includes(q)) return false;
     const r = requests[l.code]?.qty ?? 0;
@@ -86,15 +94,10 @@ export default function StorePage() {
     if (show === "over" && excess(r, l.suggested) === null) return false;
     return true;
   });
-  const visible = sortLines(
-    filtered,
-    sort.key,
-    sort.dir,
-    Object.fromEntries(Object.entries(requests).map(([code, r]) => [code, r.qty])),
-  );
   // Click a header to sort by it; click it again to reverse.
   const sortBy = (key: SortKey) => {
-    setSort((cur) => (cur.key === key ? { key, dir: cur.dir === "asc" ? "desc" : "asc" } : { key, dir: firstDir(key) }));
+    const requested = key === "requested" ? Object.fromEntries(Object.entries(requests).map(([code, r]) => [code, r.qty])) : {};
+    setSort((cur) => ({ key, dir: cur.key === key ? (cur.dir === "asc" ? "desc" : "asc") : firstDir(key), requested }));
     setLimit(PAGE);
   };
   const th = (key: SortKey, label: React.ReactNode, opts: { right?: boolean; title?: string } = {}) => (
@@ -371,7 +374,7 @@ function SortHeader({
   onClick: () => void;
 }) {
   return (
-    <th className={`px-3 py-2 ${right ? "text-right" : ""}`} aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : "none"}>
+    <th className={`px-3 py-2 ${right ? "text-right" : ""}`} aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : undefined}>
       <button
         onClick={onClick}
         title={title ? `${title}. Click to sort.` : "Click to sort"}

@@ -112,24 +112,32 @@ export type SortDir = "asc" | "desc";
 /** Text columns start A→Z; number columns start with the biggest. */
 export const firstDir = (key: SortKey): SortDir => (key === "name" || key === "vendor" ? "asc" : "desc");
 
+/** One shared comparer for text: A→Z ignoring capitals and accents (fast for thousands of rows). */
+const collator = new Intl.Collator(undefined, { sensitivity: "base" });
+
 /**
  * Sorts lines by one column. Text is sorted alphabetically, numbers by size.
- * Missing numbers (no stock split) always go last. Ties keep a stable order by
- * item name. `requested` gives the store's qty per item code.
+ * Missing values (no stock split, a blank vendor) always go last. Ties show
+ * the store's best sellers first (My sales '26), then go by item name, so the
+ * default order (Suggested, highest first) matches the list as built.
+ * `requested` gives the store's qty per item code.
  */
 export function sortLines(lines: DemandLine[], key: SortKey, dir: SortDir, requested: Record<string, number> = {}): DemandLine[] {
   const sign = dir === "asc" ? 1 : -1;
-  const value = (l: DemandLine): string | number | null => (key === "requested" ? (requested[l.code] ?? 0) : l[key]);
+  const value = (l: DemandLine): string | number | null => {
+    const v = key === "requested" ? (requested[l.code] ?? 0) : l[key];
+    return v === "" ? null : v;
+  };
   return [...lines].sort((a, b) => {
     const va = value(a);
     const vb = value(b);
     if (va === null || vb === null) {
       if (va !== vb) return va === null ? 1 : -1;
     } else {
-      const c = typeof va === "string" ? va.localeCompare(vb as string, undefined, { sensitivity: "base" }) : va - (vb as number);
+      const c = typeof va === "string" ? collator.compare(va, vb as string) : va - (vb as number);
       if (c !== 0) return c * sign;
     }
-    return a.name.localeCompare(b.name) || a.code.localeCompare(b.code);
+    return b.myQty26 - a.myQty26 || collator.compare(a.name, b.name) || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
   });
 }
 

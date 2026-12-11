@@ -120,3 +120,21 @@ test("the table sorts by any column, both ways; text alphabetically, missing num
   assert.equal(codes(sortLines(mixed, "warehouseStock", "asc")), "C2,C1");
   assert.equal(codes(sortLines(mixed, "warehouseStock", "desc")), "C2,C1");
 });
+
+test("ties show the best sellers first, so the default order matches the list as built; blank vendors go last", () => {
+  const lines = storeLines(
+    [
+      item({ code: "C1", name: "Alpha", vendor: "", qty26: 1, stockQty: 1 }),
+      item({ code: "C2", name: "Beta", vendor: "Vendor B", qty26: 3, stockQty: 1 }),
+      item({ code: "C3", name: "Gamma", vendor: "Vendor A", qty26: 2, stockQty: 1 }),
+    ],
+    { "Brand A": 1 }, // a few units a year over 1 week: every suggestion rounds to 0
+    yearEnd,
+    1,
+  );
+  const codes = (l: { code: string }[]) => l.map((x) => x.code).join(",");
+  assert.equal(codes(lines), "C2,C3,C1");
+  assert.equal(codes(sortLines(lines, "suggested", "desc")), codes(lines));
+  assert.equal(codes(sortLines(lines, "vendor", "asc")), "C3,C2,C1");
+  assert.equal(codes(sortLines(lines, "vendor", "desc")), "C2,C3,C1");
+});
