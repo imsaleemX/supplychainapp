@@ -289,8 +289,12 @@ export type Bar = { year: string; value: number; ytd?: number; note?: string; fo
  * Plain SVG bar chart. Each bar shows its units on top and, under the year,
  * the change against the year before. Hovering or tapping a bar highlights it.
  */
-export function SalesChart({ years }: { years: Bar[] }) {
-  const [hover, setHover] = useState<number | null>(null);
+export function SalesChart({ years, onPick }: { years: Bar[]; /** Told which bar is hovered or tapped (null = none). */ onPick?: (i: number | null) => void }) {
+  const [hover, setHoverState] = useState<number | null>(null);
+  const setHover = (next: number | null) => {
+    setHoverState(next);
+    onPick?.(next);
+  };
   const yoy = yearOnYear(years.map((y) => y.value));
   const W = 360;
   const H = 205;
@@ -315,7 +319,7 @@ export function SalesChart({ years }: { years: Bar[] }) {
             key={y.year}
             onMouseEnter={() => setHover(i)}
             onMouseLeave={() => setHover(null)}
-            onClick={() => setHover((h) => (h === i ? null : i))}
+            onClick={() => setHover(hover === i ? null : i)}
             className="cursor-pointer"
           >
             <title>{`${y.year}${y.note ? ` (${y.note})` : ""}: ${label} units`}</title>
