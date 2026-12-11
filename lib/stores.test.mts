@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkUpload, makeStoreCopy, parseStores } from "./stores.ts";
+import { checkUpload, makeStoreCopy, parseStoreBrandQty, parseStores, storeShares } from "./stores.ts";
 import { packItems, unpackItems } from "./workbook.ts";
 import type { Item } from "./cover.ts";
 
@@ -22,7 +22,7 @@ test("a sheet without a Unit Code column is not the store sheet", () => {
   assert.equal(parseStores([["Brand", "Sales"], ["A", 1]]), null);
 });
 
-test("the store copy leaves out costs, sales values, GP and vendor", () => {
+test("the store copy keeps quantities and vendor, and leaves out costs, sales values and GP", () => {
   const item: Item = {
     code: "C1", name: "Sample", vendor: "Vendor A", brand: "Brand A", collection: "Coll",
     qty23: 1, qty24: 2, qty25: 3, qty26: 4, sales26: 400, stockQty: 9,
@@ -31,7 +31,7 @@ test("the store copy leaves out costs, sales values, GP and vendor", () => {
   const copy = makeStoreCopy([item], [{ code: "101", name: "Store A", segment: "Mall" }]);
   const [back] = unpackItems(copy.items);
   assert.deepEqual(back, {
-    code: "C1", name: "Sample", brand: "Brand A", collection: "Coll",
+    code: "C1", name: "Sample", vendor: "Vendor A", brand: "Brand A", collection: "Coll",
     qty23: 1, qty24: 2, qty25: 3, qty26: 4, stockQty: 9,
   });
   assert.equal(copy.stores.length, 1);
@@ -45,7 +45,7 @@ test("the server builds the store copy itself, so costs never reach a store", ()
   const checked = checkUpload({ items: packItems([item]), brandMonths: null }, [{ code: 101, name: "Store A" }, { name: "no code" }]);
   assert.ok(!("error" in checked));
   const fields = checked.store.items.fields;
-  for (const hidden of ["vendor", "sales26", "unitCost", "stockValue", "salesCostMtd", "salesCost90"]) assert.ok(!fields.includes(hidden), hidden);
+  for (const hidden of ["sales26", "unitCost", "stockValue", "salesCostMtd", "salesCost90"]) assert.ok(!fields.includes(hidden), hidden);
   assert.deepEqual(checked.store.stores, [{ code: "101", name: "Store A", segment: "" }]);
 });
 
@@ -80,4 +80,24 @@ test("store codes are cleaned and de-duplicated; brand months keep only well-for
   assert.ok(!("error" in r));
   assert.deepEqual(r.store.stores, [{ code: "101", name: "Store A", segment: "" }]);
   assert.deepEqual(r.full.brandMonths, { "Brand A": [{ month: 1, value: 10, qty: 2, gp: 0.5, asp: null }] });
+});
+
+test("reads each store's 2026 units per brand from the monthly unit sheet", () => {
+  const rows = [
+    ["Unit Code", 101, 101, 101, 101, 102, 102],
+    [null, "2026", "2026", "QTY'26", "QTY'26", "2026", "QTY'26"],
+    ["Brand", "Brand A", "Brand B", "Brand A", "Brand B", "Brand A", "Brand A"],
+    ["Month", "Brand A", "Brand B", "Brand A", "Brand B", "Brand A", "Brand A"],
+    ["Jan", 1000, 50, 10, 1, 500, 30],
+    ["Feb", 900, "-", 20, "-", 400, 10],
+  ];
+  const qty = parseStoreBrandQty(rows)!;
+  assert.deepEqual(qty, { "101": { "Brand A": 30, "Brand B": 1 }, "102": { "Brand A": 40 } });
+  // Store 101 sold 30 of the 70 Brand A units, and all Brand B units.
+  assert.deepEqual(storeShares(qty, "101"), { "Brand A": 30 / 70, "Brand B": 1 });
+  assert.deepEqual(storeShares(qty, "999"), {});
+});
+
+test("the brand × month sheet is not mistaken for the store sheet", () => {
+  assert.equal(parseStoreBrandQty([["Brand", "A"], ["Month", "A"], ["Jan", 1]]), null);
 });

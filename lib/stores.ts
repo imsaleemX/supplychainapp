@@ -1,12 +1,21 @@
 // Stores (units) and the "store copy" of the data (issue #38).
 // Pure functions, so they can be tested. The store copy is what store users
-// may read: no costs, sales values, GP or vendor names.
+// may read: quantities, no costs, sales values or GP.
 
 import type { Item } from "./cover.ts";
 import type { BrandMonths } from "./recent-sales.ts";
 import { packItems, unpackItems, type PackedItems } from "./workbook.ts";
 
-export type Store = { code: string; name: string; segment: string };
+export type Store = {
+  code: string;
+  name: string;
+  segment: string;
+  /** Sales value in 2026 so far, from the unit-wise sheet (used to sort the store list). */
+  sales26?: number;
+};
+
+/** Units sold in 2026 per store per brand: store code → brand → units. */
+export type StoreBrandQty = Record<string, Record<string, number>>;
 
 /**
  * Reads the stores from the unit-wise sheet (columns "Unit Segment",
@@ -19,6 +28,7 @@ export function parseStores(rows: unknown[][]): Store[] | null {
   const code = header.indexOf("Unit Code");
   const name = header.indexOf("Unit");
   const segment = header.indexOf("Unit Segment");
+  const sales = header.indexOf("Sales 2026");
   if (name < 0) return null;
   const seen = new Set<string>();
   const stores: Store[] = [];
@@ -26,15 +36,66 @@ export function parseStores(rows: unknown[][]): Store[] | null {
     const c = String(r[code] ?? "").trim();
     if (!c || seen.has(c)) continue;
     seen.add(c);
-    stores.push({ code: c, name: String(r[name] ?? "").trim(), segment: segment >= 0 ? String(r[segment] ?? "").trim() : "" });
+    const store: Store = { code: c, name: String(r[name] ?? "").trim(), segment: segment >= 0 ? String(r[segment] ?? "").trim() : "" };
+    if (sales >= 0 && typeof r[sales] === "number" && Number.isFinite(r[sales])) store.sales26 = r[sales] as number;
+    stores.push(store);
   }
   return stores;
+}
+
+const norm = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * Reads the "Monthly Unit brand wise Sales" sheet: row 1 has the store code
+ * of each column, row 2 the metric (sales value, QTY'26, GP, ASP), row 3 the
+ * brand, then one row per month. Adds up each store's 2026 units per brand.
+ * Returns null when the sheet is not that one.
+ */
+export function parseStoreBrandQty(rows: unknown[][]): StoreBrandQty | null {
+  if (norm(rows[0]?.[0]) !== "unitcode") return null;
+  const brandRow = rows.findIndex((r) => norm(r[0]) === "brand");
+  if (brandRow < 1) return null;
+  const units = rows[0];
+  const metrics = rows[brandRow - 1];
+  const brands = rows[brandRow];
+  const out: StoreBrandQty = {};
+  for (let c = 1; c < brands.length; c++) {
+    if (!norm(metrics[c]).startsWith("qty")) continue;
+    const unit = String(units[c] ?? "").trim();
+    const brand = String(brands[c] ?? "").trim();
+    if (!unit || !brand) continue;
+    let qty = 0;
+    for (const r of rows.slice(brandRow + 1)) {
+      if (norm(r[0]) === "month") continue;
+      const v = r[c];
+      if (typeof v === "number" && Number.isFinite(v)) qty += v;
+    }
+    out[unit] ??= {};
+    out[unit][brand] = (out[unit][brand] ?? 0) + qty;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * Each store's share of each brand's 2026 units (0.1 = 10%), worked out from
+ * the units of all stores. Returns, for one store, brand → share.
+ */
+export function storeShares(qty: StoreBrandQty, storeCode: string): Record<string, number> {
+  const totals: Record<string, number> = {};
+  for (const brands of Object.values(qty)) {
+    for (const [b, q] of Object.entries(brands)) if (q > 0) totals[b] = (totals[b] ?? 0) + q;
+  }
+  const shares: Record<string, number> = {};
+  for (const [b, q] of Object.entries(qty[storeCode] ?? {})) if (q > 0 && totals[b] > 0) shares[b] = q / totals[b];
+  return shares;
 }
 
 /** The item fields a store user may see. */
 export const STORE_FIELDS = [
   "code",
   "name",
+  // Vendor names are fine for stores; only costs and values are hidden (owner, 11 Dec 2026).
+  "vendor",
   "brand",
   "collection",
   "itemGroup",

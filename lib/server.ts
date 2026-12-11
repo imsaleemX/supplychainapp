@@ -7,7 +7,7 @@ import { openDb, userForToken, type User } from "./db.ts";
 
 export const SESSION_COOKIE = "sid";
 
-/** True on your own machine; false on Vercel (its disk is not kept). */
+/** True only when started with SHARED_DB=1 (and never on Vercel, whose disk is not kept). */
 export const dbEnabled = process.env.NEXT_PUBLIC_SHARED_DB === "1";
 
 const DB_FILE = process.env.DATABASE_FILE || "data/app.db";
