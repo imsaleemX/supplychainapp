@@ -9,8 +9,7 @@ import type { Item } from "./cover.ts";
 import { withRecentSales, type BrandMonths } from "./recent-sales.ts";
 import { brandsOf, packItems, readWorkbook, unpackItems, type Workbook } from "./workbook.ts";
 import { createStore } from "./create-store.ts";
-import { isCommercial, loadDataset, loadShared, saveDatasets, saveShared, sharedEnabled, whenSessionKnown } from "./shared.ts";
-import { makeStoreCopy } from "./stores.ts";
+import { isCommercial, loadDataset, loadShared, saveDatasets, saveShared, sharedEnabled, sharedErrorStore, whenSessionKnown } from "./shared.ts";
 import type { PackedItems } from "./workbook.ts";
 
 export { sharedEnabled };
@@ -174,12 +173,13 @@ export async function uploadExcel(file: File) {
     };
     let error: string | undefined;
     if (sharedEnabled) {
-      // Saved for everyone: the full file for commercial, a copy without costs for stores.
+      // Saved for everyone: the server keeps the full file for commercial and
+      // builds a copy without costs for the stores.
       const failed = await saveDatasets(
         meta.label,
         meta.uploadDate!,
         { items: packItems(book.items), brandMonths: book.brandMonths } satisfies FullPayload,
-        makeStoreCopy(book.items, book.stores),
+        book.stores,
       );
       dataStore.set({ status: "ready", ...book, meta, error: failed ?? undefined });
       return;
@@ -266,28 +266,54 @@ export function useBrand(): string {
 // ---------- saved values shared by the team ----------
 
 /**
- * A value saved in localStorage, or in the shared database (shared_state) when it is
- * on. Changes go through change(): it waits until the saved value has loaded,
- * so a change can never overwrite what was saved before. Without the database this
- * all happens at once, as before.
+ * A value saved in localStorage, or in the shared database (shared_state) when
+ * it is on. Without the database every change is applied and saved at once, as
+ * before.
+ *
+ * With the database (review of PR #42):
+ * - Each change is applied on screen at once, then queued. The queue handles one
+ *   change at a time per value, so saves reach the server in order.
+ * - Before saving, the latest value is fetched again and the change is applied
+ *   to it, so a change made by a colleague since this page loaded is kept.
+ * - If that fetch fails, nothing is saved (an empty default must never be saved
+ *   over the team's data) and the top bar says the change was not saved.
  */
 function persisted<T>(key: string, parse: (v: unknown) => T, initial: T) {
-  let pending: Promise<void> | null = null;
+  let queue: Promise<void> = Promise.resolve();
+  let waiting = 0;
+
+  /** The latest saved value from the server, or null when it could not be loaded. */
+  async function latest(): Promise<{ value: T } | null> {
+    const session = await whenSessionKnown();
+    // Only the commercial team may read and change the shared data.
+    if (!isCommercial(session)) return null;
+    const res = await loadShared(key);
+    if (!res.ok) return null;
+    if (res.value === null) return { value: initial }; // nothing saved yet
+    try {
+      return { value: parse(res.value) };
+    } catch {
+      return null; // broken saved value: don't save over it
+    }
+  }
+
+  function enqueue(job: () => Promise<void>) {
+    waiting++;
+    queue = queue
+      .then(job)
+      .catch(() => {})
+      .finally(() => {
+        waiting--;
+      });
+  }
+
   const store = createStore<T>(initial, () => {
     if (sharedEnabled) {
-      pending = (async () => {
-        const session = await whenSessionKnown();
-        // Only the commercial team may read the shared data.
-        const saved = isCommercial(session) ? await loadShared(key) : null;
-        if (saved !== null) {
-          try {
-            store.set(parse(saved));
-          } catch {
-            // Broken saved value: keep the default.
-          }
-        }
-        pending = null;
-      })();
+      enqueue(async () => {
+        const saved = await latest();
+        // Only show it when no change of this person is still waiting.
+        if (saved && waiting === 1) store.set(saved.value);
+      });
       return;
     }
     try {
@@ -297,25 +323,34 @@ function persisted<T>(key: string, parse: (v: unknown) => T, initial: T) {
       // Broken saved value: keep the default.
     }
   });
-  function save(next: T) {
-    store.set(next);
-    if (sharedEnabled) {
-      void saveShared(key, next);
-      return;
-    }
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      // Storage full or blocked: the change still applies until the page is closed.
-    }
-  }
+
   return {
     store,
-    /** Applies a change to the latest saved value, then saves it. */
+    /** Applies a change on screen and saves it on top of the latest saved value. */
     change(fn: (current: T) => T) {
       store.load();
-      if (pending) void pending.then(() => save(fn(store.get())));
-      else save(fn(store.get()));
+      if (!sharedEnabled) {
+        const next = fn(store.get());
+        store.set(next);
+        try {
+          localStorage.setItem(key, JSON.stringify(next));
+        } catch {
+          // Storage full or blocked: the change still applies until the page is closed.
+        }
+        return;
+      }
+      store.set(fn(store.get()));
+      enqueue(async () => {
+        const saved = await latest();
+        if (!saved) {
+          sharedErrorStore.set("Your last change was not saved: the team's latest data could not be loaded. Reload the page and try again.");
+          return;
+        }
+        const next = fn(saved.value);
+        // Show the merged value, unless a newer change is already waiting (it will show its own).
+        if (waiting === 1) store.set(next);
+        await saveShared(key, next);
+      });
     },
   };
 }

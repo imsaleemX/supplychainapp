@@ -41,7 +41,9 @@ The server checks every request (the routes in `app/api`):
 | Upload the data file | yes | no |
 | Settings, open orders, order drafts (shared by the team) | yes | no |
 
-If two people change the same setting or order at the same moment, the last save wins.
+Each change to settings, open orders or drafts is applied to the latest saved version, so a colleague's earlier change is kept. If the latest version can't be loaded (for example while the app is restarting), the change is not saved and the top bar says so: reload and try again. Two changes sent in the very same second can still overwrite each other.
+
+The server builds the store copy itself from the uploaded file, so costs and values can't reach a store even if a browser sent them.
 
 ## Good to know
 
