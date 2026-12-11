@@ -8,7 +8,21 @@
 
 import { useMemo, useState } from "react";
 import { isoToDate, resolveDataDate } from "@/lib/settings";
-import { excess, OVER_LIMIT, storeLines, type DemandLine } from "@/lib/store-demand";
+import {
+  excess,
+  filterLines,
+  filtersOn,
+  firstDir,
+  LOW_COVER_WEEKS,
+  NO_FILTERS,
+  OVER_LIMIT,
+  sortLines,
+  storeLines,
+  type ColumnFilters,
+  type DemandLine,
+  type SortDir,
+  type SortKey,
+} from "@/lib/store-demand";
 import { storeShares, warehouseShare } from "@/lib/stores";
 import {
   chooseStore,
@@ -20,11 +34,18 @@ import {
   useDemand,
   useSettings,
 } from "@/lib/store";
+import { FilterButton, ItemFilter, StockFilter, VendorFilter } from "./column-filters";
 import ItemDetails from "./item-details";
 import { useRequestEditor } from "./request-editor";
 
 const PAGE = 100;
 const num = (n: number) => Math.round(n).toLocaleString();
+/** Weeks of cover: "–" when nothing sold, one decimal under 10, capped at 999+. */
+const wks = (n: number | null) => (n === null ? "–" : n > 999 ? "999+" : n < 10 ? n.toFixed(1) : num(n));
+/** Low cover (under LOW_COVER_WEEKS) is shown in red, the same limit as the stock filter. */
+const coverTone = (n: number | null) => (n !== null && n < LOW_COVER_WEEKS ? "font-medium text-red-700" : "text-zinc-600");
+/** Averages under 10 keep one decimal (0.4 a month is not 0). */
+const avg = (n: number) => (n > 0 && n < 10 ? n.toFixed(1) : num(n));
 
 export default function StorePage() {
   const data = useData({ allBrands: true });
@@ -38,6 +59,14 @@ export default function StorePage() {
   const [limit, setLimit] = useState(PAGE);
   const [submitError, setSubmitError] = useState(false);
   const [openCode, setOpenCode] = useState<string | null>(null);
+  const [filters, setFilters] = useState<ColumnFilters>(NO_FILTERS);
+  // `requested` is the store's qty per item when "My qty" was clicked: rows
+  // keep their place while qtys are typed, until a header is clicked again.
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir; requested: Record<string, number> }>({
+    key: "suggested",
+    dir: "desc",
+    requested: {},
+  });
 
   const ready = data.status === "ready" ? data : null;
   // Everything the page shows, worked out once per data, store and window.
@@ -55,6 +84,14 @@ export default function StorePage() {
       dataDate: date,
     };
   }, [ready, settings, storeCode, windowWeeks]);
+  // Sorted once per list and sort choice, not on every key typed in the search box.
+  const sorted = useMemo(() => sortLines(lines, sort.key, sort.dir, sort.requested), [lines, sort]);
+  // The store's vendors A→Z with their number of items, for the Vendor filter.
+  const vendors = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const l of lines) count.set(l.vendor, (count.get(l.vendor) ?? 0) + 1);
+    return [...count].map(([name, n]) => ({ name, count: n })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [lines]);
   const mine = store ? demand[store.code] : undefined;
   const requests = mine?.requests ?? {};
 
@@ -74,7 +111,7 @@ export default function StorePage() {
 
   const brands = Object.keys(shares).sort();
   const q = search.trim().toLowerCase();
-  const visible = lines.filter((l) => {
+  const visible = filterLines(sorted, filters).filter((l) => {
     if (brand && l.brand !== brand) return false;
     if (q && !`${l.name} ${l.code} ${l.collection} ${l.vendor}`.toLowerCase().includes(q)) return false;
     const r = requests[l.code]?.qty ?? 0;
@@ -83,6 +120,30 @@ export default function StorePage() {
     if (show === "over" && excess(r, l.suggested) === null) return false;
     return true;
   });
+  // Click a header to sort by it; click it again to reverse.
+  const sortBy = (key: SortKey) => {
+    const requested = key === "requested" ? Object.fromEntries(Object.entries(requests).map(([code, r]) => [code, r.qty])) : {};
+    setSort((cur) => ({ key, dir: cur.key === key ? (cur.dir === "asc" ? "desc" : "asc") : firstDir(key), requested }));
+    setLimit(PAGE);
+  };
+  const th = (key: SortKey, label: React.ReactNode, opts: { right?: boolean; title?: string; filter?: React.ReactNode } = {}) => (
+    <SortHeader
+      key={key}
+      label={label}
+      active={sort.key === key}
+      dir={sort.dir}
+      right={opts.right}
+      title={opts.title}
+      filter={opts.filter}
+      onClick={() => sortBy(key)}
+    />
+  );
+  const setFilter = (f: Partial<ColumnFilters>) => {
+    setFilters((cur) => ({ ...cur, ...f }));
+    setLimit(PAGE);
+  };
+  const on = filtersOn(filters);
+  const anyFilter = on.item || on.vendor || on.stock;
 
   const totals = lines.reduce(
     (t, l) => {
@@ -103,6 +164,9 @@ export default function StorePage() {
   const listed = new Set(lines.map((l) => l.code));
   const unlisted = Object.keys(requests).filter((code) => !listed.has(code));
   const openLine = openCode ? (lines.find((l) => l.code === openCode) ?? null) : null;
+  // The open item left the list (another store, a new upload): forget it, so
+  // the panel does not reopen by itself when the item comes back.
+  if (openCode && !openLine) setOpenCode(null);
   const closePanel = () => setOpenCode(null);
   const overWithoutNote = lines.filter((l) => excess(requests[l.code]?.qty ?? 0, l.suggested) !== null && !requests[l.code]?.note.trim()).length;
 
@@ -124,6 +188,8 @@ export default function StorePage() {
               value={store?.code ?? ""}
               onChange={(e) => {
                 chooseStore(e.target.value);
+                setOpenCode(null);
+                setFilters(NO_FILTERS);
                 setBrand("");
                 setLimit(PAGE);
               }}
@@ -179,7 +245,8 @@ export default function StorePage() {
 
           <p className="mt-4 text-xs text-zinc-500">
             Your sales are estimated: the item&apos;s sales × your store&apos;s share of the brand ({brands.map((b) => `${b} ${(shares[b] * 100).toFixed(1)}%`).join(", ")}). The file has no
-            item-by-store sales yet. Total stock is the file&apos;s figure; the warehouse and stores split is estimated from the warehouses&apos; share of all
+            item-by-store sales yet. Forward cover is the weeks the total stock lasts at 2026&apos;s weekly sales so far (red under {LOW_COVER_WEEKS}
+            weeks). Total stock is the file&apos;s figure; the warehouse and stores split is estimated from the warehouses&apos; share of all
             stock. Click an item for its details. Requests more than {Math.round((OVER_LIMIT - 1) * 100)}% above the
             suggestion are shown in red: add a reason.
           </p>
@@ -208,6 +275,14 @@ export default function StorePage() {
               <option value="requested">My requests</option>
               <option value="over">Above suggestion</option>
             </select>
+            {anyFilter && (
+              <span className="text-xs text-violet-800">
+                Filtered by {[on.item && "item", on.vendor && "vendor", on.stock && "stock"].filter(Boolean).join(", ")} ·{" "}
+                <button onClick={() => setFilter(NO_FILTERS)} className="font-medium underline hover:text-violet-950">
+                  Clear filters
+                </button>
+              </span>
+            )}
             <button
               onClick={() => {
                 // Every request above the suggestion needs a reason first.
@@ -245,16 +320,38 @@ export default function StorePage() {
             <table className="w-full text-sm">
               <thead className="bg-zinc-50 text-left text-xs text-zinc-500">
                 <tr>
-                  <th className="px-3 py-2">Item</th>
-                  <th className="px-3 py-2">Vendor</th>
-                  <th className="px-3 py-2 text-right" title="Estimated from your share of the brand">My sales &apos;25</th>
-                  <th className="px-3 py-2 text-right" title="Estimated from your share of the brand">My sales &apos;26</th>
-                  <th className="px-3 py-2 text-right">All stores &apos;26</th>
-                  <th className="px-3 py-2 text-right" title="Estimated: total × the warehouses' share of all stock">Warehouse SOH (est.)</th>
-                  <th className="px-3 py-2 text-right" title="Estimated: total × the stores' share of all stock">Stores stock (est.)</th>
-                  <th className="px-3 py-2 text-right">Total stock</th>
-                  <th className="px-3 py-2 text-right">Suggested</th>
-                  <th className="px-3 py-2 text-right">My qty</th>
+                  {th("name", "Item", {
+                    filter: (
+                      <FilterButton label="items" active={on.item}>
+                        <ItemFilter value={filters.item} set={setFilter} />
+                      </FilterButton>
+                    ),
+                  })}
+                  {th("vendor", "Vendor", {
+                    filter: (
+                      <FilterButton label="vendors" active={on.vendor}>
+                        <VendorFilter vendors={vendors} chosen={filters.vendors} set={setFilter} />
+                      </FilterButton>
+                    ),
+                  })}
+                  {th("myQty25", <>My sales &apos;25</>, { right: true, title: "Estimated from your share of the brand" })}
+                  {th("myQty26", <>My sales &apos;26</>, { right: true, title: "Estimated from your share of the brand" })}
+                  {th("myMonthly", "My avg / month (est.)", { right: true, title: "Your store's average units a month in 2026 so far (estimated)" })}
+                  {th("allQty26", <>All stores &apos;26</>, { right: true })}
+                  {th("allMonthly", "All stores avg / month", { right: true, title: "Average units a month across all stores in 2026 so far" })}
+                  {th("warehouseStock", "Warehouse SOH (est.)", { right: true, title: "Estimated: total × the warehouses' share of all stock" })}
+                  {th("storesStock", "Stores stock (est.)", { right: true, title: "Estimated: total × the stores' share of all stock" })}
+                  {th("stock", "Total stock", {
+                    right: true,
+                    filter: (
+                      <FilterButton label="total stock" active={on.stock}>
+                        <StockFilter f={filters} set={setFilter} />
+                      </FilterButton>
+                    ),
+                  })}
+                  {th("forwardCover", "Fwd cover (wks)", { right: true, title: "Total stock ÷ units sold a week in 2026 so far" })}
+                  {th("suggested", "Suggested", { right: true })}
+                  {th("requested", "My qty", { right: true })}
                   <th className="px-3 py-2">Reason / note</th>
                 </tr>
               </thead>
@@ -264,7 +361,7 @@ export default function StorePage() {
                 ))}
               </tbody>
             </table>
-            {!visible.length && <p className="p-4 text-sm text-zinc-500">No items match.</p>}
+            {!visible.length && <p className="p-4 text-sm text-zinc-500">No items match{anyFilter ? " the filters" : ""}.</p>}
           </div>
           {visible.length > limit && (
             <button onClick={() => setLimit(limit + PAGE * 5)} className="mt-3 text-sm text-violet-700 hover:underline">
@@ -305,7 +402,7 @@ function Row({
   return (
     <tr className={`border-t border-zinc-100 ${over !== null ? "bg-red-50" : qty > 0 ? "bg-violet-50/40" : ""}`}>
       <td className="max-w-80 px-3 py-2">
-        <button onClick={onOpen} className="block w-full text-left" title="Show the item's details">
+        <button onClick={onOpen} aria-haspopup="dialog" className="block w-full text-left" title="Show the item's details">
           <span className="block truncate font-medium text-zinc-900 hover:text-violet-700 hover:underline">{l.name}</span>
           <span className="block truncate text-xs text-zinc-500">
             {l.code} · {l.brand}
@@ -316,10 +413,13 @@ function Row({
       <td className="max-w-48 truncate px-3 py-2 text-zinc-600" title={l.vendor}>{l.vendor}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{num(l.myQty25)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-900">{num(l.myQty26)}</td>
+      <td className="px-3 py-2 text-right tabular-nums text-zinc-900">{avg(l.myMonthly)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{num(l.allQty26)}</td>
+      <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{avg(l.allMonthly)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{stockCell(l.warehouseStock)}</td>
       <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{stockCell(l.storesStock)}</td>
       <td className={`px-3 py-2 text-right tabular-nums ${l.stock <= 0 ? "text-red-700" : "text-zinc-900"}`}>{num(l.stock)}</td>
+      <td className={`px-3 py-2 text-right tabular-nums ${coverTone(l.forwardCover)}`}>{wks(l.forwardCover)}</td>
       <td className="px-3 py-2 text-right font-medium tabular-nums text-zinc-900">{num(l.suggested)}</td>
       <td className="px-3 py-2 text-right">
         {qtyInput}
@@ -327,6 +427,44 @@ function Row({
       </td>
       <td className="px-3 py-2">{noteInput}</td>
     </tr>
+  );
+}
+
+function SortHeader({
+  label,
+  active,
+  dir,
+  right,
+  title,
+  filter,
+  onClick,
+}: {
+  label: React.ReactNode;
+  active: boolean;
+  dir: SortDir;
+  right?: boolean;
+  title?: string;
+  /** Optional filter button shown after the label. */
+  filter?: React.ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <th
+      className={`px-3 py-2 ${right ? "text-right" : ""}`}
+      aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : undefined}
+    >
+      <button
+        onClick={onClick}
+        title={title ? `${title}. Click to sort.` : "Click to sort"}
+        className={`inline-flex items-center gap-1 hover:text-zinc-900 ${active ? "font-semibold text-violet-700" : ""}`}
+      >
+        {label}
+        <span aria-hidden="true" className={active ? "" : "text-zinc-300"}>
+          {active ? (dir === "asc" ? "▲" : "▼") : "↕"}
+        </span>
+      </button>
+      {filter}
+    </th>
   );
 }
 

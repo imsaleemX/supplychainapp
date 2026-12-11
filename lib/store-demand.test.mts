@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { excess, parseDemand, storeLines, withoutRequests, withRequest } from "./store-demand.ts";
+import { excess, filterLines, NO_FILTERS, parseDemand, sortLines, storeLines, withoutRequests, withRequest } from "./store-demand.ts";
 import type { Item } from "./cover.ts";
 
 const item = (over: Partial<Item>): Item => ({
@@ -86,4 +86,92 @@ test("yearly units, forecast and the estimated warehouse / stores stock split", 
   assert.equal(line.storesStock, 30);
   // Without stock shares there is no split.
   assert.equal(storeLines([item({ qty26: 5, stockQty: 3 })], { "Brand A": 1 }, yearEnd, 13)[0].warehouseStock, null);
+});
+
+test("monthly averages are 2026 so far, for all stores and the store", () => {
+  // 1,200 units in the full year 2026; the store has 25% of the brand.
+  const [line] = storeLines([item({ qty26: 1200 })], { "Brand A": 0.25 }, yearEnd, 13);
+  assert.ok(Math.abs(line.allMonthly - line.annual26 / 12) < 1e-9);
+  assert.ok(Math.abs(line.allMonthly - 100) < 1);
+  assert.ok(Math.abs(line.myMonthly - line.allMonthly * 0.25) < 1e-9);
+});
+
+test("the table sorts by any column, both ways; text alphabetically, missing numbers last", () => {
+  const lines = storeLines(
+    [
+      item({ code: "C1", name: "banana", vendor: "Vendor B", qty26: 10, stockQty: 5 }),
+      item({ code: "C2", name: "Apple", vendor: "vendor a", qty26: 30, stockQty: 1 }),
+      item({ code: "C3", name: "cherry", vendor: "Vendor C", qty26: 20, stockQty: 9 }),
+    ],
+    { "Brand A": 1 },
+    yearEnd,
+    13,
+  );
+  const codes = (l: { code: string }[]) => l.map((x) => x.code).join(",");
+  assert.equal(codes(sortLines(lines, "name", "asc")), "C2,C1,C3"); // A→Z, ignoring capitals
+  assert.equal(codes(sortLines(lines, "name", "desc")), "C3,C1,C2");
+  assert.equal(codes(sortLines(lines, "vendor", "asc")), "C2,C1,C3");
+  assert.equal(codes(sortLines(lines, "allQty26", "desc")), "C2,C3,C1");
+  assert.equal(codes(sortLines(lines, "stock", "asc")), "C2,C1,C3");
+  assert.equal(codes(sortLines(lines, "requested", "desc", { C3: 7, C1: 2 })), "C3,C1,C2");
+  // No stock split (null) goes last both ways.
+  const byCode = (c: string) => lines.find((l) => l.code === c)!;
+  const mixed = [{ ...byCode("C1"), warehouseStock: null }, { ...byCode("C2"), warehouseStock: 4 }];
+  assert.equal(codes(sortLines(mixed, "warehouseStock", "asc")), "C2,C1");
+  assert.equal(codes(sortLines(mixed, "warehouseStock", "desc")), "C2,C1");
+});
+
+test("ties show the best sellers first, so the default order matches the list as built; blank vendors go last", () => {
+  const lines = storeLines(
+    [
+      item({ code: "C1", name: "Alpha", vendor: "", qty26: 1, stockQty: 1 }),
+      item({ code: "C2", name: "Beta", vendor: "Vendor B", qty26: 3, stockQty: 1 }),
+      item({ code: "C3", name: "Gamma", vendor: "Vendor A", qty26: 2, stockQty: 1 }),
+    ],
+    { "Brand A": 1 }, // a few units a year over 1 week: every suggestion rounds to 0
+    yearEnd,
+    1,
+  );
+  const codes = (l: { code: string }[]) => l.map((x) => x.code).join(",");
+  assert.equal(codes(lines), "C2,C3,C1");
+  assert.equal(codes(sortLines(lines, "suggested", "desc")), codes(lines));
+  assert.equal(codes(sortLines(lines, "vendor", "asc")), "C3,C2,C1");
+  assert.equal(codes(sortLines(lines, "vendor", "desc")), "C2,C3,C1");
+});
+
+test("forward cover = stock ÷ 2026 units sold a week so far; none when nothing sold in 2026", () => {
+  // 520 units in 2026 (about 10 a week), 50 in stock: about 5 weeks. Costs play no part.
+  const [line] = storeLines([item({ qty26: 520, stockQty: 50, stockValue: 9999, salesCost90: 1 })], { "Brand A": 1 }, yearEnd, 13);
+  assert.ok(Math.abs(line.forwardCover! - 50 / (line.annual26 / 52)) < 1e-9);
+  assert.ok(Math.abs(line.forwardCover! - 5) < 0.05);
+  const [none] = storeLines([item({ qty25: 5, stockQty: 3 })], { "Brand A": 1 }, yearEnd, 13);
+  assert.equal(none.forwardCover, null);
+  // Out of stock but selling: 0 weeks.
+  assert.equal(storeLines([item({ qty26: 52 })], { "Brand A": 1 }, yearEnd, 13)[0].forwardCover, 0);
+});
+
+test("column filters: item text, chosen vendors, stock choice and min / max, all together", () => {
+  const lines = storeLines(
+    [
+      item({ code: "C1", name: "Red Mug", vendor: "Vendor A", qty26: 520, stockQty: 0 }), // out of stock
+      item({ code: "C2", name: "Blue Mug", vendor: "Vendor B", qty26: 520, stockQty: 20 }), // about 2 weeks: low
+      item({ code: "C3", name: "Blue Bowl", vendor: "Vendor A", qty26: 520, stockQty: 500, collection: "KITCHEN" }),
+      item({ code: "C4", name: "Old Plate", vendor: "Vendor C", qty25: 5, stockQty: 9 }), // no 2026 sales: no cover
+    ],
+    { "Brand A": 1 },
+    yearEnd,
+    13,
+  );
+  const codes = (f: Partial<typeof NO_FILTERS>) => filterLines(lines, { ...NO_FILTERS, ...f }).map((l) => l.code).sort().join(",");
+  assert.equal(codes({}), "C1,C2,C3,C4");
+  assert.equal(codes({ item: "blue" }), "C2,C3");
+  assert.equal(codes({ item: "kitchen" }), "C3"); // collection
+  assert.equal(codes({ item: "c4" }), "C4"); // code
+  assert.equal(codes({ vendors: ["Vendor A"] }), "C1,C3");
+  assert.equal(codes({ vendors: [] }), "");
+  assert.equal(codes({ stock: "in" }), "C2,C3,C4");
+  assert.equal(codes({ stock: "out" }), "C1");
+  assert.equal(codes({ stock: "low" }), "C1,C2"); // 0 and about 2 weeks; no cover is not low
+  assert.equal(codes({ stockMin: 10, stockMax: 500 }), "C2,C3");
+  assert.equal(codes({ item: "mug", vendors: ["Vendor B"], stock: "low" }), "C2");
 });

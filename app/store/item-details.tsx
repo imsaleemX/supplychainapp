@@ -6,10 +6,11 @@
 
 import { useEffect, useRef } from "react";
 import { Fact, SalesChart, shortDate } from "@/app/item-panel";
-import type { DemandLine } from "@/lib/store-demand";
+import { LOW_COVER_WEEKS, type DemandLine } from "@/lib/store-demand";
 import { useRequestEditor } from "./request-editor";
 
 const num = (n: number) => Math.round(n).toLocaleString();
+const coverText = (n: number | null) => (n === null ? "– (no sales)" : `${n > 999 ? "999+" : n < 10 ? n.toFixed(1) : num(n)} wks`);
 const avg = (n: number) => (n > 0 && n < 10 ? n.toFixed(1) : num(n));
 
 export default function ItemDetails({
@@ -29,19 +30,46 @@ export default function ItemDetails({
   windowWeeks: number;
   onClose: () => void;
 }) {
-  // Close with Esc; focus starts on the close button; the page behind does not scroll.
   const closeRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+
+  // Esc closes the panel, after saving what is being typed: a box saves when
+  // it is left, so leave it first. Tab stays inside the panel.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        (document.activeElement as HTMLElement | null)?.blur();
+        onClose();
+        return;
+      }
+      if (e.key !== "Tab" || !panelRef.current) return;
+      const focusable = [...panelRef.current.querySelectorAll<HTMLElement>("button, input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])")];
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const inside = panelRef.current.contains(document.activeElement);
+      if (e.shiftKey && (document.activeElement === first || !inside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  // While open: focus starts on the close button and the page behind does not
+  // scroll. On closing, focus goes back to the item that was clicked.
   useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previous;
+      if (opener?.isConnected) opener.focus();
     };
   }, []);
 
@@ -65,6 +93,7 @@ export default function ItemDetails({
     <>
       <div className="fixed inset-0 z-20 bg-zinc-900/20" onClick={onClose} aria-hidden="true" />
       <aside
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={l.name}
@@ -163,10 +192,11 @@ export default function ItemDetails({
             <Fact label="Warehouse (est.)" value={l.warehouseStock === null ? "–" : num(l.warehouseStock)} />
             <Fact label="Stores (est.)" value={l.storesStock === null ? "–" : num(l.storesStock)} />
             <Fact label="Total" value={num(l.stock)} warn={l.stock <= 0} />
+            <Fact label="Forward cover" value={coverText(l.forwardCover)} hint="stock ÷ 2026 weekly sales" warn={l.forwardCover !== null && l.forwardCover < LOW_COVER_WEEKS} />
           </dl>
           <p className="mt-1 text-xs text-zinc-500">
-            The file has one stock total per item. It is split by the warehouses&apos; share of all stock in the store list; real figures need the
-            item-by-location export.
+            The file has one stock total per item. It is split by the warehouses&apos; share of all stock in the store list, which is a share
+            of stock value, not units, so it is a rough guide. Real figures need the item-by-location export.
           </p>
         </section>
 
@@ -178,12 +208,12 @@ export default function ItemDetails({
           <div className="mt-3 flex items-start gap-3">
             <label className="text-xs text-zinc-500">
               My qty
-              <div className="mt-1">{editor.qtyInput}</div>
+              <span className="mt-1 block">{editor.qtyInput}</span>
               {editor.overText}
             </label>
             <label className="flex-1 text-xs text-zinc-500">
               Reason / note
-              <div className="mt-1">{editor.noteInput}</div>
+              <span className="mt-1 block">{editor.noteInput}</span>
             </label>
           </div>
         </section>

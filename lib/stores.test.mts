@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkUpload, makeStoreCopy, parseStoreBrandQty, parseStores, storeShares, warehouseShare } from "./stores.ts";
+import { checkUpload, makeStoreCopy, parseStoreBrandQty, parseStores, storeShares, isWarehouse, warehouseShare } from "./stores.ts";
 import { packItems, unpackItems } from "./workbook.ts";
 import type { Item } from "./cover.ts";
 
@@ -124,6 +124,9 @@ test("the warehouse share of stock comes from each unit's stock share", () => {
   const stores = parseStores(rows)!;
   assert.equal(stores[0].stockShare, 0.6);
   assert.ok(Math.abs(warehouseShare(stores)! - 0.7) < 1e-9);
+  // "Wholesale" is not a warehouse; a "WHS" segment is.
+  assert.equal(isWarehouse({ code: "3", name: "Store C", segment: "Wholesale" }), false);
+  assert.equal(isWarehouse({ code: "4", name: "Unit D", segment: "WHS - City" }), true);
   // No stock shares in the file: no split.
   assert.equal(warehouseShare([{ code: "1", name: "A", segment: "" }]), null);
 });

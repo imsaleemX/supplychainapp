@@ -29,6 +29,9 @@ export type DemandLine = {
   forecast27: number;
   /** Last year's growth, repeated for the forecast (0.1 = +10%). */
   growth: number;
+  /** Average units a month in 2026 so far (all stores, and this store estimated). */
+  allMonthly: number;
+  myMonthly: number;
   /** Forecast units per week, all stores. */
   weekly: number;
   /** Stock in the warehouse and all other locations (the file has one total). */
@@ -36,6 +39,12 @@ export type DemandLine = {
   /** Estimated split of that total (null when the file has no stock shares). */
   warehouseStock: number | null;
   storesStock: number | null;
+  /**
+   * Forward cover in weeks for the whole company: total stock ÷ the average
+   * units sold a week in 2026 so far (owner: from YTD sales qty and available
+   * stock, quantities only). Null when nothing sold in 2026.
+   */
+  forwardCover: number | null;
   /** System suggestion for this store for the order window. */
   suggested: number;
 };
@@ -76,15 +85,107 @@ export function storeLines(
       allQty26: Math.max(i.qty26, 0),
       annual26: annual,
       forecast27: annual * (1 + growth),
+      allMonthly: annual / 12,
+      myMonthly: (annual / 12) * share,
       growth,
       weekly,
       stock,
       warehouseStock: whShare === null ? null : Math.round(stock * whShare),
       storesStock: whShare === null ? null : stock - Math.round(stock * whShare),
+      forwardCover: annual > 0 ? stock / (annual / 52) : null,
       suggested: Math.max(0, Math.round(weekly * share * windowWeeks)),
     });
   }
   return lines.sort((a, b) => b.suggested - a.suggested || b.myQty26 - a.myQty26 || a.name.localeCompare(b.name));
+}
+
+// ---------- column filters on the store table ----------
+
+export type StockPreset = "all" | "in" | "out" | "low";
+export type ColumnFilters = {
+  /** Part of the item name, code or collection ("" = any). */
+  item: string;
+  /** Vendors to show (null = all vendors). */
+  vendors: string[] | null;
+  /** Total stock: a quick choice, and an optional min / max (units). */
+  stock: StockPreset;
+  stockMin: number | null;
+  stockMax: number | null;
+};
+export const NO_FILTERS: ColumnFilters = { item: "", vendors: null, stock: "all", stockMin: null, stockMax: null };
+/** Forward cover under this many weeks counts as low (shown in red). */
+export const LOW_COVER_WEEKS = 4;
+
+export const filtersOn = (f: ColumnFilters) => ({
+  item: f.item.trim() !== "",
+  vendor: f.vendors !== null,
+  stock: f.stock !== "all" || f.stockMin !== null || f.stockMax !== null,
+});
+
+/** Keeps the lines that pass every column filter, in the same order. */
+export function filterLines(lines: DemandLine[], f: ColumnFilters): DemandLine[] {
+  const q = f.item.trim().toLowerCase();
+  const vendors = f.vendors ? new Set(f.vendors) : null;
+  return lines.filter((l) => {
+    if (q && !`${l.name} ${l.code} ${l.collection}`.toLowerCase().includes(q)) return false;
+    if (vendors && !vendors.has(l.vendor)) return false;
+    if (f.stock === "in" && l.stock <= 0) return false;
+    if (f.stock === "out" && l.stock > 0) return false;
+    if (f.stock === "low" && !(l.forwardCover !== null && l.forwardCover < LOW_COVER_WEEKS)) return false;
+    if (f.stockMin !== null && l.stock < f.stockMin) return false;
+    if (f.stockMax !== null && l.stock > f.stockMax) return false;
+    return true;
+  });
+}
+
+// ---------- sorting the store table ----------
+
+export type SortKey =
+  | "name"
+  | "vendor"
+  | "myQty25"
+  | "myQty26"
+  | "allQty26"
+  | "myMonthly"
+  | "allMonthly"
+  | "warehouseStock"
+  | "storesStock"
+  | "stock"
+  | "forwardCover"
+  | "suggested"
+  | "requested";
+export type SortDir = "asc" | "desc";
+
+/** Text columns start A→Z; number columns start with the biggest. */
+export const firstDir = (key: SortKey): SortDir => (key === "name" || key === "vendor" ? "asc" : "desc");
+
+/** One shared comparer for text: A→Z ignoring capitals and accents (fast for thousands of rows). */
+const collator = new Intl.Collator(undefined, { sensitivity: "base" });
+
+/**
+ * Sorts lines by one column. Text is sorted alphabetically, numbers by size.
+ * Missing values (no stock split, a blank vendor) always go last. Ties show
+ * the store's best sellers first (My sales '26), then go by item name, so the
+ * default order (Suggested, highest first) matches the list as built.
+ * `requested` gives the store's qty per item code.
+ */
+export function sortLines(lines: DemandLine[], key: SortKey, dir: SortDir, requested: Record<string, number> = {}): DemandLine[] {
+  const sign = dir === "asc" ? 1 : -1;
+  const value = (l: DemandLine): string | number | null => {
+    const v = key === "requested" ? (requested[l.code] ?? 0) : l[key];
+    return v === "" ? null : v;
+  };
+  return [...lines].sort((a, b) => {
+    const va = value(a);
+    const vb = value(b);
+    if (va === null || vb === null) {
+      if (va !== vb) return va === null ? 1 : -1;
+    } else {
+      const c = typeof va === "string" ? collator.compare(va, vb as string) : va - (vb as number);
+      if (c !== 0) return c * sign;
+    }
+    return b.myQty26 - a.myQty26 || collator.compare(a.name, b.name) || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
+  });
 }
 
 /** How far a request is over the suggestion: null when within the limit, else the excess units. */
