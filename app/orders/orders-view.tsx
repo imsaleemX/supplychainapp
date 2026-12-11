@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Fragment, useMemo, useState } from "react";
 import { daysOverdue, lineId, lineValue, orderTotal, type Order } from "@/lib/orders";
-import { setOrderStatus, useData, useOrders, useToday } from "@/lib/store";
+import { setOrderStatus, sharedEnabled, useData, useOrders, useToday } from "@/lib/store";
 import { openOrdersFor } from "@/lib/vendors";
 import { isoShort } from "../item-panel";
 
@@ -42,7 +42,7 @@ export default function OrdersView() {
         <p className="text-xs font-semibold uppercase tracking-widest text-violet-700">Supply Chain Manager</p>
         <h1 className="mt-1 text-2xl font-bold text-zinc-900">Open orders</h1>
         <p className="mt-1 text-sm text-zinc-500">
-          Confirmed orders count as stock that is coming, until you mark them received. Saved in this browser.
+          Confirmed orders count as stock that is coming, until you mark them received. {sharedEnabled ? "Shared with the commercial team." : "Saved in this browser."}
         </p>
       </header>
 

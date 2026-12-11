@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { COUNTRIES, DEFAULT_LEAD_TIMES, FALLBACK_COUNTRY, resolveDataDate, type Country } from "@/lib/settings";
-import { resetSettings, updateSettings, useData, useOrders, useSettings } from "@/lib/store";
+import { resetSettings, sharedEnabled, updateSettings, useData, useOrders, useSettings } from "@/lib/store";
 import { openOrdersFor, summariseVendors } from "@/lib/vendors";
 
 const compact = (n: number) =>
@@ -65,7 +65,7 @@ export default function SettingsView() {
           <p className="text-xs font-semibold uppercase tracking-widest text-violet-700">Planning settings</p>
           <h1 className="mt-1 text-2xl font-bold text-zinc-900">Lead times & order rules</h1>
           <p className="mt-1 text-sm text-zinc-500">
-            Saved in this browser. Every number in the app recalculates as soon as you change something.
+            {sharedEnabled ? "Shared with the commercial team." : "Saved in this browser."} Every number in the app recalculates as soon as you change something.
           </p>
         </div>
         <button

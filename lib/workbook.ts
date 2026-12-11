@@ -4,8 +4,9 @@
 
 import { isItemSheet, rowsToItems, type Item } from "./cover.ts";
 import { parseBrandMonths, type BrandMonths } from "./recent-sales.ts";
+import { parseStores, type Store } from "./stores.ts";
 
-export type Workbook = { items: Item[]; brandMonths: BrandMonths | null };
+export type Workbook = { items: Item[]; brandMonths: BrandMonths | null; stores: Store[] };
 
 export function readWorkbook(sheets: { name: string; rows: unknown[][] }[]): Workbook {
   const itemSheet = sheets.find((s) => isItemSheet(s.rows));
@@ -16,7 +17,16 @@ export function readWorkbook(sheets: { name: string; rows: unknown[][] }[]): Wor
     brandMonths = parseBrandMonths(s.rows);
     if (brandMonths) break;
   }
-  return { items: rowsToItems(itemSheet.rows), brandMonths };
+  let stores: Store[] = [];
+  for (const s of sheets) {
+    if (s === itemSheet) continue;
+    const found = parseStores(s.rows);
+    if (found) {
+      stores = found;
+      break;
+    }
+  }
+  return { items: rowsToItems(itemSheet.rows), brandMonths, stores };
 }
 
 /** The brands in the data, A→Z (items with no brand are left out). */

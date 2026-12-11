@@ -9,6 +9,11 @@ import type { Item } from "./cover.ts";
 import { withRecentSales, type BrandMonths } from "./recent-sales.ts";
 import { brandsOf, packItems, readWorkbook, unpackItems, type Workbook } from "./workbook.ts";
 import { createStore } from "./create-store.ts";
+import { isCommercial, loadDataset, loadShared, saveDatasets, saveShared, sharedEnabled, whenSessionKnown } from "./shared.ts";
+import { makeStoreCopy } from "./stores.ts";
+import type { PackedItems } from "./workbook.ts";
+
+export { sharedEnabled };
 import { parseDrafts, type DraftLine, type Drafts } from "./drafts.ts";
 import { parseOrders, withStatus, type Order } from "./orders.ts";
 import { DEFAULT_APP_SETTINGS, isoToDate, parseSettings, resolveDataDate, type AppSettings } from "./settings.ts";
@@ -102,8 +107,27 @@ function readMeta(): DataMeta {
   return meta;
 }
 
+/** What is saved in the shared database for the commercial team (kind "full"). */
+type FullPayload = { items: PackedItems; brandMonths: BrandMonths | null };
+
 async function loadSaved() {
   try {
+    if (sharedEnabled) {
+      // Shared data: only the commercial team reads the full file.
+      const session = await whenSessionKnown();
+      const saved = isCommercial(session) ? await loadDataset<FullPayload>("full") : null;
+      dataStore.set(
+        saved
+          ? {
+              status: "ready",
+              items: unpackItems(saved.payload.items),
+              brandMonths: saved.payload.brandMonths ?? null,
+              meta: { label: saved.label, uploadDate: saved.uploadDate },
+            }
+          : { status: "empty" },
+      );
+      return;
+    }
     const saved = localStorage.getItem(KEY_ITEMS);
     if (saved) {
       dataStore.set({ status: "ready", items: unpackItems(JSON.parse(saved)), brandMonths: readBrandMonths(), meta: readMeta() });
@@ -149,6 +173,17 @@ export async function uploadExcel(file: File) {
       uploadDate: todayIso(),
     };
     let error: string | undefined;
+    if (sharedEnabled) {
+      // Saved for everyone: the full file for commercial, a copy without costs for stores.
+      const failed = await saveDatasets(
+        meta.label,
+        meta.uploadDate!,
+        { items: packItems(book.items), brandMonths: book.brandMonths } satisfies FullPayload,
+        makeStoreCopy(book.items, book.stores),
+      );
+      dataStore.set({ status: "ready", ...book, meta, error: failed ?? undefined });
+      return;
+    }
     try {
       localStorage.setItem(KEY_ITEMS, JSON.stringify(packItems(book.items)));
       localStorage.setItem(KEY_BRAND_MONTHS, JSON.stringify(book.brandMonths));
@@ -228,31 +263,74 @@ export function useBrand(): string {
   return useSyncExternalStore(brandStore.subscribe, brandStore.get, () => "");
 }
 
+// ---------- saved values shared by the team ----------
+
+/**
+ * A value saved in localStorage, or in the shared database (shared_state) when it is
+ * on. Changes go through change(): it waits until the saved value has loaded,
+ * so a change can never overwrite what was saved before. Without the database this
+ * all happens at once, as before.
+ */
+function persisted<T>(key: string, parse: (v: unknown) => T, initial: T) {
+  let pending: Promise<void> | null = null;
+  const store = createStore<T>(initial, () => {
+    if (sharedEnabled) {
+      pending = (async () => {
+        const session = await whenSessionKnown();
+        // Only the commercial team may read the shared data.
+        const saved = isCommercial(session) ? await loadShared(key) : null;
+        if (saved !== null) {
+          try {
+            store.set(parse(saved));
+          } catch {
+            // Broken saved value: keep the default.
+          }
+        }
+        pending = null;
+      })();
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) store.set(parse(JSON.parse(saved)));
+    } catch {
+      // Broken saved value: keep the default.
+    }
+  });
+  function save(next: T) {
+    store.set(next);
+    if (sharedEnabled) {
+      void saveShared(key, next);
+      return;
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // Storage full or blocked: the change still applies until the page is closed.
+    }
+  }
+  return {
+    store,
+    /** Applies a change to the latest saved value, then saves it. */
+    change(fn: (current: T) => T) {
+      store.load();
+      if (pending) void pending.then(() => save(fn(store.get())));
+      else save(fn(store.get()));
+    },
+  };
+}
+
 // ---------- planning settings ----------
 
-const settingsStore = createStore<AppSettings>(DEFAULT_APP_SETTINGS, () => {
-  try {
-    const saved = localStorage.getItem(KEY_SETTINGS);
-    if (saved) settingsStore.set(parseSettings(JSON.parse(saved)));
-  } catch {
-    // Broken saved settings: keep the defaults.
-  }
-});
+const savedSettings = persisted<AppSettings>(KEY_SETTINGS, parseSettings, DEFAULT_APP_SETTINGS);
+const settingsStore = savedSettings.store;
 
 export function updateSettings(change: (s: AppSettings) => AppSettings) {
-  settingsStore.load();
-  const next = change(settingsStore.get());
-  settingsStore.set(next);
-  try {
-    localStorage.setItem(KEY_SETTINGS, JSON.stringify(next));
-  } catch {
-    // Storage full or blocked: the change still applies until the page is closed.
-  }
+  savedSettings.change(change);
 }
 
 export function resetSettings() {
-  localStorage.removeItem(KEY_SETTINGS);
-  settingsStore.set(DEFAULT_APP_SETTINGS);
+  savedSettings.change(() => DEFAULT_APP_SETTINGS);
 }
 
 export function useSettings(): AppSettings {
@@ -267,41 +345,22 @@ export type { DraftLine, Drafts };
 
 const NO_DRAFTS: Drafts = {};
 
-const draftStore = createStore<Drafts>(NO_DRAFTS, () => {
-  try {
-    const saved = localStorage.getItem(KEY_DRAFTS);
-    if (saved) {
-      // Only well-formed lines are kept, so broken saved data can't show "NaN units".
-      draftStore.set(parseDrafts(JSON.parse(saved)));
-    }
-  } catch {
-    // Broken saved drafts: start empty.
-  }
-});
-
-function saveDrafts(next: Drafts) {
-  draftStore.set(next);
-  try {
-    localStorage.setItem(KEY_DRAFTS, JSON.stringify(next));
-  } catch {
-    // Storage full or blocked: the draft still works until the page is closed.
-  }
-}
+// Only well-formed lines are kept, so broken saved data can't show "NaN units".
+const drafts = persisted<Drafts>(KEY_DRAFTS, parseDrafts, NO_DRAFTS);
+const draftStore = drafts.store;
 
 export function addToDraft(vendor: string, key: string, line: DraftLine) {
-  draftStore.load();
-  const all = draftStore.get();
-  saveDrafts({ ...all, [vendor]: { ...all[vendor], [key]: line } });
+  drafts.change((all) => ({ ...all, [vendor]: { ...all[vendor], [key]: line } }));
 }
 
 export function removeFromDraft(vendor: string, key: string) {
-  draftStore.load();
-  const all = draftStore.get();
-  const lines = { ...all[vendor] };
-  delete lines[key];
-  const next = { ...all, [vendor]: lines };
-  if (Object.keys(lines).length === 0) delete next[vendor];
-  saveDrafts(next);
+  drafts.change((all) => {
+    const lines = { ...all[vendor] };
+    delete lines[key];
+    const next = { ...all, [vendor]: lines };
+    if (Object.keys(lines).length === 0) delete next[vendor];
+    return next;
+  });
 }
 
 export function useDrafts(): Drafts {
@@ -310,18 +369,21 @@ export function useDrafts(): Drafts {
 
 /** Replaces a vendor's whole draft (used to pre-fill a new draft). */
 export function setDraft(vendor: string, lines: Record<string, DraftLine>) {
-  draftStore.load();
-  const next = { ...draftStore.get() };
-  if (Object.keys(lines).length) next[vendor] = lines;
-  else delete next[vendor];
-  saveDrafts(next);
+  drafts.change((all) => {
+    const next = { ...all };
+    if (Object.keys(lines).length) next[vendor] = lines;
+    else delete next[vendor];
+    return next;
+  });
 }
 
 /** Changes one line's quantity (only whole numbers above 0 are saved). */
 export function updateDraftQty(vendor: string, key: string, qty: number) {
-  draftStore.load();
-  const line = draftStore.get()[vendor]?.[key];
-  if (line && Number.isSafeInteger(qty) && qty > 0) addToDraft(vendor, key, { ...line, qty });
+  if (!Number.isSafeInteger(qty) || qty <= 0) return;
+  drafts.change((all) => {
+    const line = all[vendor]?.[key];
+    return line ? { ...all, [vendor]: { ...all[vendor], [key]: { ...line, qty } } } : all;
+  });
 }
 
 // ---------- confirmed orders (issue #7 saves them, issue #8 lists them) ----------
@@ -329,20 +391,12 @@ export function updateDraftQty(vendor: string, key: string, qty: number) {
 const KEY_ORDERS = "orders:confirmed";
 const NO_ORDERS: Order[] = [];
 
-const orderStore = createStore<Order[]>(NO_ORDERS, () => {
-  try {
-    const saved = localStorage.getItem(KEY_ORDERS);
-    if (saved) orderStore.set(parseOrders(JSON.parse(saved)));
-  } catch {
-    // Broken saved orders: start empty.
-  }
-});
+const orders = persisted<Order[]>(KEY_ORDERS, parseOrders, NO_ORDERS);
+const orderStore = orders.store;
 
 /** Saves the order as On order and clears that vendor's draft. */
 export function confirmOrder(order: Order) {
-  // Load saved orders first, or a new order would replace them (no page shows orders yet).
-  orderStore.load();
-  saveOrders([...orderStore.get(), order]);
+  orders.change((all) => [...all, order]);
   setDraft(order.vendor, {});
 }
 
@@ -350,19 +404,9 @@ export function useOrders(): Order[] {
   return useSyncExternalStore(orderStore.subscribe, orderStore.get, () => NO_ORDERS);
 }
 
-function saveOrders(next: Order[]) {
-  orderStore.set(next);
-  try {
-    localStorage.setItem(KEY_ORDERS, JSON.stringify(next));
-  } catch {
-    // Storage full or blocked: the change is kept until the page is closed.
-  }
-}
-
 /** Marks an order received (its quantity stops counting as on order), or open again to undo. */
 export function setOrderStatus(id: string, status: Order["status"]) {
-  orderStore.load();
-  saveOrders(withStatus(orderStore.get(), id, status, todayIso()));
+  orders.change((all) => withStatus(all, id, status, todayIso()));
 }
 
 // ---------- today's date, read in the browser only ----------

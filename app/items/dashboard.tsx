@@ -13,7 +13,7 @@ import {
   type Status,
 } from "@/lib/cover";
 import { isoToDate, leadTimeFor, resolveDataDate } from "@/lib/settings";
-import { clearUpload, isBuiltInData, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
+import { clearUpload, isBuiltInData, sharedEnabled, uploadExcel, useData, useOrders, useSettings } from "@/lib/store";
 import { openOrdersFor, rankItems, rowKeys, summariseVendors, type RankedItem } from "@/lib/vendors";
 import { findCollections, groupRows, sumRows, type Summed } from "@/lib/groups";
 import GroupPanel from "../group-panel";
@@ -297,7 +297,7 @@ export default function Dashboard() {
               onChange={(e) => e.target.files?.[0] && uploadExcel(e.target.files[0])}
             />
           </label>
-          {source && !isBuiltInData(source) && (
+          {source && !isBuiltInData(source) && !sharedEnabled && (
             <button onClick={clearUpload} className="rounded-md border border-zinc-300 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-100">
               Clear upload
             </button>
