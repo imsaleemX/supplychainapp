@@ -47,8 +47,8 @@ export function parseStores(rows: unknown[][]): Store[] | null {
   return stores;
 }
 
-/** A warehouse unit: its segment starts with "WH" or its name says warehouse. */
-export const isWarehouse = (s: Store) => /^wh/i.test(s.segment) || /warehouse/i.test(s.name);
+/** A warehouse unit: its segment is "WH" or "WHS" (as a whole word, not "Wholesale") or its name says warehouse. */
+export const isWarehouse = (s: Store) => /^whs?\b/i.test(s.segment) || /warehouse/i.test(s.name);
 
 /**
  * The share of stock held in warehouses (0.74 = 74%), from each unit's share

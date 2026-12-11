@@ -103,6 +103,9 @@ export default function StorePage() {
   const listed = new Set(lines.map((l) => l.code));
   const unlisted = Object.keys(requests).filter((code) => !listed.has(code));
   const openLine = openCode ? (lines.find((l) => l.code === openCode) ?? null) : null;
+  // The open item left the list (another store, a new upload): forget it, so
+  // the panel does not reopen by itself when the item comes back.
+  if (openCode && !openLine) setOpenCode(null);
   const closePanel = () => setOpenCode(null);
   const overWithoutNote = lines.filter((l) => excess(requests[l.code]?.qty ?? 0, l.suggested) !== null && !requests[l.code]?.note.trim()).length;
 
@@ -124,6 +127,7 @@ export default function StorePage() {
               value={store?.code ?? ""}
               onChange={(e) => {
                 chooseStore(e.target.value);
+                setOpenCode(null);
                 setBrand("");
                 setLimit(PAGE);
               }}
@@ -305,7 +309,7 @@ function Row({
   return (
     <tr className={`border-t border-zinc-100 ${over !== null ? "bg-red-50" : qty > 0 ? "bg-violet-50/40" : ""}`}>
       <td className="max-w-80 px-3 py-2">
-        <button onClick={onOpen} className="block w-full text-left" title="Show the item's details">
+        <button onClick={onOpen} aria-haspopup="dialog" className="block w-full text-left" title="Show the item's details">
           <span className="block truncate font-medium text-zinc-900 hover:text-violet-700 hover:underline">{l.name}</span>
           <span className="block truncate text-xs text-zinc-500">
             {l.code} · {l.brand}

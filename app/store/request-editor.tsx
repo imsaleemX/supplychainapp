@@ -49,7 +49,7 @@ export function useRequestEditor(store: string, line: DemandLine, request?: { qt
       className={`w-24 rounded-md border px-2 py-1 text-right tabular-nums ${over !== null ? "border-red-400 text-red-800" : "border-zinc-300"}`}
     />
   );
-  const overText = over !== null && <div className="mt-0.5 text-xs text-red-700">+{num(over)} over</div>;
+  const overText = over !== null && <span className="mt-0.5 block text-xs text-red-700">+{num(over)} over</span>;
   const noteInput = (
     <input
       value={note}
