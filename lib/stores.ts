@@ -18,6 +18,8 @@ export type Store = {
 
 /** Units sold in 2026 per store per brand: store code → brand → units. */
 export type StoreBrandQty = Record<string, Record<string, number>>;
+/** Units sold in 2026 per store per month (all brands): store code → [Jan … Dec]. */
+export type StoreMonths = Record<string, number[]>;
 
 /**
  * Reads the stores from the unit-wise sheet (columns "Unit Segment",
@@ -97,6 +99,34 @@ export function parseStoreBrandQty(rows: unknown[][]): StoreBrandQty | null {
     }
     out[unit] ??= {};
     out[unit][brand] = (out[unit][brand] ?? 0) + qty;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * Reads the same "Monthly Unit brand wise Sales" sheet as parseStoreBrandQty,
+ * but keeps the months: each store's 2026 units per month, all brands added
+ * up. Total columns are skipped. Returns null when the sheet is not that one.
+ */
+export function parseStoreMonths(rows: unknown[][]): StoreMonths | null {
+  if (norm(rows[0]?.[0]) !== "unitcode") return null;
+  const brandRow = rows.findIndex((r) => norm(r[0]) === "brand");
+  if (brandRow < 1) return null;
+  const units = rows[0];
+  const metrics = rows[brandRow - 1];
+  const out: StoreMonths = {};
+  for (let c = 1; c < rows[brandRow].length; c++) {
+    if (!norm(metrics[c]).startsWith("qty")) continue;
+    const unit = String(units[c] ?? "").trim();
+    if (!unit || !String(rows[brandRow][c] ?? "").trim() || norm(unit).includes("total")) continue;
+    const months = (out[unit] ??= Array(12).fill(0));
+    for (const r of rows.slice(brandRow + 1)) {
+      const m = MONTHS.indexOf(norm(r[0]).slice(0, 3));
+      const v = r[c];
+      if (m >= 0 && typeof v === "number" && Number.isFinite(v)) months[m] += v;
+    }
   }
   return Object.keys(out).length ? out : null;
 }

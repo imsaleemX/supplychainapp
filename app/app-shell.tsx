@@ -50,6 +50,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <span className="font-semibold text-zinc-900">Supply Chain</span>
           {commercial && (
             <>
+              <Link href="/overview" className={link}>Overview</Link>
               <Link href="/" className={link}>Vendors</Link>
               <Link href="/orders" className={link}>Open orders</Link>
               <Link href="/sell-through" className={link}>Sell-through</Link>
