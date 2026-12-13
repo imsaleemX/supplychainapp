@@ -9,7 +9,6 @@
 import { useMemo, useRef, useState } from "react";
 import { isoToDate, resolveDataDate } from "@/lib/settings";
 import {
-  excess,
   filterLines,
   filtersOn,
   firstDir,
@@ -17,6 +16,7 @@ import {
   NO_FILTERS,
   OVER_LIMIT,
   sortLines,
+  splitRequest,
   storeLines,
   type ColumnFilters,
   type DemandLine,
@@ -130,7 +130,7 @@ export default function StorePage() {
     const r = requests[l.code]?.qty ?? 0;
     if (show === "suggested" && l.suggested <= 0) return false;
     if (show === "requested" && r <= 0) return false;
-    if (show === "over" && excess(r, l.suggested) === null) return false;
+    if (show === "over" && splitRequest(r, l.suggested, l.warehouseStock).over === null) return false;
     return true;
   });
   // Click a header to sort by it; click it again to reverse.
@@ -173,16 +173,19 @@ export default function StorePage() {
   const totals = lines.reduce(
     (t, l) => {
       const r = requests[l.code]?.qty ?? 0;
-      const x = excess(r, l.suggested);
+      const x = splitRequest(r, l.suggested, l.warehouseStock);
       return {
         suggested: t.suggested + l.suggested,
         requested: t.requested + r,
-        lines: t.lines + (r > 0 ? 1 : 0),
-        over: t.over + (x !== null ? 1 : 0),
-        overUnits: t.overUnits + (x ?? 0),
+        // Warehouse first: only the part the warehouse can't cover goes to Commercial.
+        fromWarehouse: t.fromWarehouse + x.fromWarehouse,
+        toCommercial: t.toCommercial + x.toCommercial,
+        lines: t.lines + (x.toCommercial > 0 ? 1 : 0),
+        over: t.over + (x.over !== null ? 1 : 0),
+        overUnits: t.overUnits + (x.over ?? 0),
       };
     },
-    { suggested: 0, requested: 0, lines: 0, over: 0, overUnits: 0 },
+    { suggested: 0, requested: 0, fromWarehouse: 0, toCommercial: 0, lines: 0, over: 0, overUnits: 0 },
   );
   // Requests for items no longer listed (for example after a new upload): not
   // counted above, so the store must remove them before submitting.
@@ -193,7 +196,10 @@ export default function StorePage() {
   // the panel does not reopen by itself when the item comes back.
   if (openCode && !openLine) setOpenCode(null);
   const closePanel = () => setOpenCode(null);
-  const overWithoutNote = lines.filter((l) => excess(requests[l.code]?.qty ?? 0, l.suggested) !== null && !requests[l.code]?.note.trim()).length;
+  const overWithoutNote = lines.filter(
+    (l) => splitRequest(requests[l.code]?.qty ?? 0, l.suggested, l.warehouseStock).over !== null && !requests[l.code]?.note.trim(),
+  ).length;
+  const noWarehouseSplit = lines.length > 0 && lines[0].warehouseStock === null;
 
   return (
     <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-8 sm:px-6">
@@ -264,9 +270,9 @@ export default function StorePage() {
               }}
             />
             <Tile
-              label="You asked for"
-              value={num(totals.requested)}
-              sub={`units on ${num(totals.lines)} items`}
+              label="To Commercial"
+              value={num(totals.toCommercial)}
+              sub={`units on ${num(totals.lines)} items · ${num(totals.fromWarehouse)} of your ${num(totals.requested)} from the warehouse`}
               active={show === "requested"}
               hint="Show only your requests"
               onClick={() => pickShow("requested")}
@@ -282,7 +288,7 @@ export default function StorePage() {
             />
             <Tile
               label="Status"
-              value={mine?.submittedAt ? "Submitted" : totals.lines ? "Draft" : "Not started"}
+              value={mine?.submittedAt ? "Submitted" : totals.requested ? "Draft" : "Not started"}
               sub={mine?.submittedAt ? new Date(mine.submittedAt).toLocaleString() : "saved in this browser as you type"}
               tone={mine?.submittedAt ? "text-emerald-700" : undefined}
               hint="Go to your requests and the Submit button"
@@ -318,6 +324,17 @@ export default function StorePage() {
             weeks). Total stock is the file&apos;s figure; the warehouse and stores split is estimated from the warehouses&apos; share of all
             stock. Click an item for its details. Requests more than {Math.round((OVER_LIMIT - 1) * 100)}% above the
             suggestion are shown in red: add a reason.
+          </p>
+          <p className="mt-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900">
+            {noWarehouseSplit ? (
+              <>The file has no warehouse stock split, so everything you enter goes to Commercial.</>
+            ) : (
+              <>
+                <span className="font-semibold">Warehouse first:</span> enter what you need. The warehouse covers what it has (estimated) by transfer, and
+                only the rest goes to Commercial as an order. &quot;Available in warehouse&quot; means nothing goes to Commercial for that item. Red
+                and &quot;over&quot; are worked out on the part that goes to Commercial.
+              </>
+            )}
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
@@ -365,6 +382,7 @@ export default function StorePage() {
                 submitDemand(store.code);
               }}
               disabled={!totals.lines}
+              title={totals.requested && !totals.lines ? "Everything you need is available in the warehouse: nothing to send to Commercial" : undefined}
               className="ml-auto rounded-md bg-violet-700 px-4 py-1.5 font-medium text-white hover:bg-violet-800 disabled:opacity-50"
             >
               {mine?.submittedAt ? "Submit again" : "Submit demand"}

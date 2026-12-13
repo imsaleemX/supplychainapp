@@ -89,8 +89,8 @@ test("CSV has a requested and a reason column per store and quotes commas", () =
   const c = consolidate(items, stores, { ...brandQty }, { S1: { requests: { A1: req(40, "big, new display") }, submittedAt: null } }, opts);
   const csv = requestsCsv(c.rows, c.stores);
   const [head, line] = csv.replace("﻿", "").split("\r\n");
-  assert.equal(head, "Brand,Vendor,Collection,Item code,Item,Suggested,Requested,Over by,S1 Mall One,S1 reason");
-  assert.equal(line, 'Brand A,Vendor A,COL-X,"=""A1""",Sample,13,40,27,40,"big, new display"');
+  assert.equal(head, "Brand,Vendor,Collection,Item code,Item,Stores need,From warehouse,Suggested to Commercial,To Commercial,Over by,S1 Mall One,S1 reason");
+  assert.equal(line, 'Brand A,Vendor A,COL-X,"=""A1""",Sample,40,0,13,40,27,40,"big, new display"');
 });
 
 test("CSV keeps long item codes as text and does not run typed reasons as formulas", () => {
@@ -99,4 +99,21 @@ test("CSV keeps long item codes as text and does not run typed reasons as formul
   const line = requestsCsv(c.rows, c.stores).split("\r\n")[1];
   assert.ok(line.includes('"=""16125175867917"""'));
   assert.ok(line.endsWith(",'=HYPERLINK(1)"));
+});
+
+test("warehouse first: Commercial sees only what the warehouse can't cover", () => {
+  // A1 has 100 in stock and half of all stock is in warehouses: 50 in the warehouse.
+  const stocked = [item({ code: "A1", qty26: 520, stockQty: 100 }), item({ code: "A2", name: "Other", qty26: 520, stockQty: 1000 })];
+  const d: AllDemand = {
+    S1: { requests: { A1: req(80), A2: req(30) }, submittedAt: null }, // A2: 500 in the warehouse covers it
+    S2: { requests: { A1: req(40) }, submittedAt: null }, // 50 in the warehouse covers it
+  };
+  const c = consolidate(stocked, stores, brandQty, d, { ...opts, whShare: 0.5 });
+  assert.deepEqual(c.rows.map((r) => r.code), ["A1"]);
+  assert.deepEqual(c.stores.map((s) => s.code), ["S1"]);
+  assert.equal(c.covered, 2);
+  const cell = c.rows[0].cells.S1;
+  // Needs 80: 50 from the warehouse, 30 to Commercial; suggestion 13 - 50 → 0, so all 30 are over.
+  assert.deepEqual([cell.need, cell.fromWarehouse, cell.requested, cell.suggested, cell.over], [80, 50, 30, 0, 30]);
+  assert.deepEqual([c.rows[0].need, c.rows[0].fromWarehouse, c.rows[0].requested], [80, 50, 30]);
 });

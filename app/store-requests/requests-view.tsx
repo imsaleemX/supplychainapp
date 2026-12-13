@@ -1,7 +1,8 @@
 "use client";
 
 // Store requests for the commercial team (issue #40): what every store asked
-// for, per item, next to the system suggestion. Requests and totals more than
+// for, per item, next to the system suggestion. Warehouse first: only what the
+// warehouse can't cover reaches Commercial. Requests and totals more than
 // 20% over the suggestion are highlighted with the excess.
 // Requests are kept in this browser until the shared database is turned on.
 
@@ -151,7 +152,11 @@ export default function RequestsView() {
       </p>
 
       {all.stores.length === 0 ? (
-        <p className="mt-8 text-sm text-zinc-600">No store has entered a request yet. Stores enter their quantities on the Store demand page.</p>
+        <p className="mt-8 text-sm text-zinc-600">
+          {all.covered > 0
+            ? `The warehouse covers all ${all.covered} store request${all.covered === 1 ? "" : "s"}: nothing to order for now.`
+            : "No store has entered a request yet. Stores enter their quantities on the Store demand page."}
+        </p>
       ) : (
         <>
           <section className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -165,7 +170,7 @@ export default function RequestsView() {
             />
             <Tile label="Items requested" value={num(rows.length)} sub="with at least one store request" active={false} hint="Clear the filters" onClick={() => setFilter(NO_REQUEST_FILTERS)} />
             <Tile
-              label="Units requested"
+              label="Units to Commercial"
               value={num(totals.requested)}
               sub={`vs ${num(totals.suggested)} suggested (${totals.suggested > 0 ? `${totals.requested >= totals.suggested ? "+" : ""}${Math.round((totals.requested / totals.suggested - 1) * 100)}%` : "–"})`}
               tone={totals.requested > totals.suggested * OVER_LIMIT ? "text-red-700" : undefined}
@@ -226,8 +231,10 @@ export default function RequestsView() {
           </section>
 
           <p className="mt-3 text-xs text-zinc-500">
-            Suggested = each store&apos;s suggestion for {windowWeeks} weeks, the same as on the Store demand page, added up over the stores that asked.
-            Red = more than {leeway}% above the suggestion, with the extra units. Click an item for each store&apos;s reason.
+            Warehouse first: each store&apos;s need is covered from the warehouse stock (estimated) where possible; only the rest comes here.
+            Suggested = each store&apos;s suggestion for {windowWeeks} weeks (as on the Store demand page) minus the warehouse stock, added up over the
+            stores that asked. Red = more than {leeway}% above that, with the extra units. Click an item for each store&apos;s need and reason.
+            {all.covered > 0 && ` ${all.covered} store request${all.covered === 1 ? " is" : "s are"} covered by the warehouse in full and not shown.`}
             {all.unlisted > 0 && ` ${all.unlisted} request${all.unlisted === 1 ? " is" : "s are"} for items or stores no longer in the file and not shown.`}
           </p>
 
@@ -239,8 +246,12 @@ export default function RequestsView() {
                 <thead className="bg-zinc-50 text-xs text-zinc-500">
                   <tr>
                     <th className="sticky left-0 z-10 bg-zinc-50 px-3 py-2 text-left font-semibold">Item</th>
-                    <th className="px-3 py-2 text-right font-semibold">Suggested</th>
-                    <th className="px-3 py-2 text-right font-semibold">Requested</th>
+                    <th className="px-3 py-2 text-right font-semibold" title="The stores' suggestions minus the warehouse stock">
+                      Suggested
+                    </th>
+                    <th className="px-3 py-2 text-right font-semibold" title="What the warehouse can't cover">
+                      To Commercial
+                    </th>
                     {stores.map((s) => (
                       <th key={s.code} className="whitespace-nowrap px-3 py-2 text-right font-semibold" title={`${s.name} · ${s.segment || "no type"}`}>
                         <span className="block">{s.code}</span>
@@ -330,7 +341,11 @@ function Row({ row: r, stores, open, onToggle }: { row: RequestRow; stores: { co
             <td
               key={s.code}
               className={`px-3 py-2 text-right tabular-nums ${c ? over(c.over) : "text-zinc-300"}`}
-              title={c ? `${s.name}: asked ${num(c.requested)}, suggested ${num(c.suggested)}${c.note ? ` · ${c.note}` : ""}` : `${s.name}: no request`}
+              title={
+                c
+                  ? `${s.name}: needs ${num(c.need)}, ${num(c.fromWarehouse)} from the warehouse, ${num(c.requested)} to Commercial (suggested ${num(c.suggested)})${c.note ? ` · ${c.note}` : ""}`
+                  : `${s.name}: nothing to Commercial`
+              }
             >
               {c ? num(c.requested) : "–"}
               {c?.over != null && <span className="block text-xs font-normal">+{num(c.over)}</span>}
@@ -345,8 +360,10 @@ function Row({ row: r, stores, open, onToggle }: { row: RequestRow; stores: { co
               <thead className="text-zinc-500">
                 <tr>
                   <th className="pr-6 text-left font-semibold">Store</th>
+                  <th className="pr-6 text-right font-semibold">Needs</th>
+                  <th className="pr-6 text-right font-semibold">From warehouse</th>
                   <th className="pr-6 text-right font-semibold">Suggested</th>
-                  <th className="pr-6 text-right font-semibold">Asked</th>
+                  <th className="pr-6 text-right font-semibold">To Commercial</th>
                   <th className="pr-6 text-right font-semibold">Over by</th>
                   <th className="text-left font-semibold">Reason</th>
                 </tr>
@@ -359,6 +376,8 @@ function Row({ row: r, stores, open, onToggle }: { row: RequestRow; stores: { co
                       <td className="py-0.5 pr-6 text-zinc-700">
                         {s.code} · {s.name}
                       </td>
+                      <td className="py-0.5 pr-6 text-right tabular-nums">{num(c.need)}</td>
+                      <td className="py-0.5 pr-6 text-right tabular-nums text-emerald-700">{num(c.fromWarehouse)}</td>
                       <td className="py-0.5 pr-6 text-right tabular-nums">{num(c.suggested)}</td>
                       <td className={`py-0.5 pr-6 text-right tabular-nums ${c.over !== null ? "font-semibold text-red-700" : ""}`}>{num(c.requested)}</td>
                       <td className="py-0.5 pr-6 text-right tabular-nums text-red-700">{c.over !== null ? `+${num(c.over)}` : ""}</td>
