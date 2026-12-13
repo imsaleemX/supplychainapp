@@ -59,7 +59,8 @@ export default function RequestsView() {
     return <Page>The store requests view runs with login switched off for now. Start the app without SHARED_DB=1.</Page>;
   }
   if (data.status === "loading") return <Page>Loading…</Page>;
-  if (!ready || !all || !shown) return <Page>No data loaded yet. Upload the Excel file on the Vendors page first.</Page>;
+  if (!ready) return <Page>No data loaded yet. Upload the Excel file on the Vendors page first.</Page>;
+  if (!all || !shown) return <Page>The data date could not be worked out. Set it in Settings, or upload the Excel file again.</Page>;
   if (!ready.stores.length) {
     return <Page>No store list in the saved data (the &quot;Unitwise Sales Contri%&quot; sheet). Upload the multi-brand export on the Vendors page.</Page>;
   }
@@ -92,8 +93,11 @@ export default function RequestsView() {
     const a = document.createElement("a");
     a.href = url;
     a.download = `store-requests-${new Date().toISOString().slice(0, 10)}.csv`;
+    // On the page and freed a moment later: some browsers cancel the download otherwise.
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   // Rows with a collection header each time the collection changes.
@@ -196,14 +200,20 @@ export default function RequestsView() {
               Store
               <select value={filters.store} onChange={(e) => setFilter({ store: e.target.value })} className={`${select} max-w-64 ${picked(filters.store)}`}>
                 <option value="">All stores</option>
-                {all.stores.map((s) => (
+                {all.stores.filter((s) => !filters.segment || s.segment === filters.segment || s.code === filters.store).map((s) => (
                   <option key={s.code} value={s.code}>
                     {s.code} · {s.name}
                   </option>
                 ))}
               </select>
             </label>
-            <Choice label="Store type" value={filters.segment} all="All types" options={choices.segments} onChange={(v) => setFilter({ segment: v })} className={`${select} ${picked(filters.segment)}`} />
+            <Choice
+              label="Store type"
+              value={filters.segment}
+              all="All types"
+              options={choices.segments}
+              // A store of another type would leave nothing to show: the store choice is cleared.
+              onChange={(v) => setFilter({ segment: v, store: v && all.stores.find((s) => s.code === filters.store)?.segment !== v ? "" : filters.store })} className={`${select} ${picked(filters.segment)}`} />
             <label className="flex items-center gap-2 pb-2 text-zinc-600">
               <input type="checkbox" checked={filters.overOnly} onChange={(e) => setFilter({ overOnly: e.target.checked })} />
               Only above suggestion
@@ -295,8 +305,8 @@ function Row({ row: r, stores, open, onToggle }: { row: RequestRow; stores: { co
   const asked = stores.filter((s) => r.cells[s.code]);
   return (
     <>
-      <tr onClick={onToggle} className={`cursor-pointer border-t border-zinc-100 hover:bg-violet-50/40 ${open ? "bg-violet-50/40" : ""}`}>
-        <td className="sticky left-0 bg-white px-3 py-2">
+      <tr onClick={onToggle} className={`group cursor-pointer border-t border-zinc-100 hover:bg-violet-50/40 ${open ? "bg-violet-50/40" : ""}`}>
+        <td className={`sticky left-0 px-3 py-2 group-hover:bg-violet-50 ${open ? "bg-violet-50" : "bg-white"}`}>
           <span className="flex items-start gap-1.5">
             <span className="text-zinc-400">{open ? "▾" : "▸"}</span>
             <span className="w-56 min-w-0 sm:w-72">

@@ -160,9 +160,12 @@ export function sortByCollection(rows: RequestRow[]): RequestRow[] {
 }
 
 const csvCell = (v: string | number) => {
-  const s = String(v);
+  // Typed text starting with = + - @ would run as a formula in Excel: an apostrophe keeps it as text.
+  const s = typeof v === "string" && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
+/** Item codes kept as text in Excel (else 16125175867917 shows as 1.61E+13 and leading zeros are lost). */
+const codeCell = (code: string) => `"=""${code.replace(/"/g, "")}"""`;
 
 /** The table as CSV (opens in Excel): one row per item, a requested and a reason column per store. */
 export function requestsCsv(rows: RequestRow[], stores: RequestStore[]): string {
@@ -175,7 +178,7 @@ export function requestsCsv(rows: RequestRow[], stores: RequestStore[]): string 
       const c = r.cells[s.code];
       cells.push(c ? c.requested : "", c?.note ?? "");
     }
-    lines.push(cells.map(csvCell).join(","));
+    lines.push(cells.map((v, i) => (i === 3 ? codeCell(r.code) : csvCell(v))).join(","));
   }
   // The byte-order mark makes Excel read the file as UTF-8.
   return "﻿" + lines.join("\r\n");

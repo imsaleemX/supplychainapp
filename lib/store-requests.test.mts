@@ -90,5 +90,13 @@ test("CSV has a requested and a reason column per store and quotes commas", () =
   const csv = requestsCsv(c.rows, c.stores);
   const [head, line] = csv.replace("﻿", "").split("\r\n");
   assert.equal(head, "Brand,Vendor,Collection,Item code,Item,Suggested,Requested,Over by,S1 Mall One,S1 reason");
-  assert.equal(line, 'Brand A,Vendor A,COL-X,A1,Sample,13,40,27,40,"big, new display"');
+  assert.equal(line, 'Brand A,Vendor A,COL-X,"=""A1""",Sample,13,40,27,40,"big, new display"');
+});
+
+test("CSV keeps long item codes as text and does not run typed reasons as formulas", () => {
+  const long = [item({ code: "16125175867917", qty26: 520 })];
+  const c = consolidate(long, stores, brandQty, { S1: { requests: { "16125175867917": req(5, "=HYPERLINK(1)") }, submittedAt: null } }, opts);
+  const line = requestsCsv(c.rows, c.stores).split("\r\n")[1];
+  assert.ok(line.includes('"=""16125175867917"""'));
+  assert.ok(line.endsWith(",'=HYPERLINK(1)"));
 });
