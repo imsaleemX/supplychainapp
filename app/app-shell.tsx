@@ -55,6 +55,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
               <Link href="/orders" className={link}>Open orders</Link>
               <Link href="/sell-through" className={link}>Sell-through</Link>
               <Link href="/items" className={link}>All items</Link>
+              <Link href="/store-requests" className={link}>Store requests</Link>
             </>
           )}
           {(session.status === "off" || user) && <Link href="/store" className={link}>Store demand</Link>}

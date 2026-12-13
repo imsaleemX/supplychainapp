@@ -1,0 +1,182 @@
+// Store requests for the commercial team (issue #40): every store's requested
+// qty per item, next to the system suggestion, with excess highlighted.
+// Pure functions, so they can be tested.
+//
+// The suggestion for each store comes from storeLines (lib/store-demand.ts),
+// the same rule the store page uses, so both pages show the same numbers.
+
+import type { Item } from "./cover.ts";
+import { excess, storeLines, type AllDemand } from "./store-demand.ts";
+import { storeShares, type Store, type StoreBrandQty } from "./stores.ts";
+
+/** One store's request for one item. */
+export type StoreCell = {
+  requested: number;
+  suggested: number;
+  note: string;
+  /** Units above the suggestion when over the limit (see excess), else null. */
+  over: number | null;
+};
+
+export type RequestRow = {
+  code: string;
+  name: string;
+  brand: string;
+  vendor: string;
+  collection: string;
+  /** Store code → its request (only stores that asked for this item). */
+  cells: Record<string, StoreCell>;
+  /** Added up over the stores that asked. */
+  requested: number;
+  suggested: number;
+  over: number | null;
+};
+
+export type RequestStore = Store & { submittedAt: string | null; items: number };
+
+export type Consolidated = {
+  rows: RequestRow[];
+  /** Stores with at least one request, in the order of the store list. */
+  stores: RequestStore[];
+  /** Requests for items no longer in the file, or from stores no longer listed. */
+  unlisted: number;
+};
+
+export type Options = {
+  dataDate: Date;
+  windowWeeks: number;
+  whShare: number | null;
+  growth: number;
+  seasonFactor?: (brand: string | undefined, weeks: number) => number;
+};
+
+/** Every store's requests (qty above 0) added up per item, with the suggestion for each store. */
+export function consolidate(items: Item[], stores: Store[], storeBrandQty: StoreBrandQty | null, demand: AllDemand, o: Options): Consolidated {
+  const byCode = new Map(items.map((i) => [i.code, i]));
+  const rows = new Map<string, RequestRow>();
+  const asked: RequestStore[] = [];
+  let unlisted = 0;
+  const listedStores = new Set(stores.map((s) => s.code));
+  for (const [code, d] of Object.entries(demand)) {
+    if (!listedStores.has(code)) unlisted += Object.values(d.requests).filter((r) => r.qty > 0).length;
+  }
+
+  for (const store of stores) {
+    const d = demand[store.code];
+    const wanted = Object.entries(d?.requests ?? {}).filter(([, r]) => r.qty > 0);
+    if (!wanted.length) continue;
+    const shares = storeBrandQty ? storeShares(storeBrandQty, store.code) : {};
+    const requestedItems = wanted.map(([c]) => byCode.get(c)).filter((i): i is Item => !!i);
+    const suggestion = new Map(
+      storeLines(requestedItems, shares, o.dataDate, o.windowWeeks, o.whShare, o.growth, o.seasonFactor).map((l) => [l.code, l.suggested]),
+    );
+    let count = 0;
+    for (const [c, r] of wanted) {
+      const item = byCode.get(c);
+      if (!item) {
+        unlisted++;
+        continue;
+      }
+      count++;
+      // A store can ask for an item the file gives it no suggestion for (a brand it did not sell): suggestion 0.
+      const suggested = suggestion.get(c) ?? 0;
+      let row = rows.get(c);
+      if (!row) {
+        row = {
+          code: c,
+          name: item.name,
+          brand: item.brand ?? "",
+          vendor: item.vendor,
+          collection: item.collection && item.collection !== "-" ? item.collection : "",
+          cells: {},
+          requested: 0,
+          suggested: 0,
+          over: null,
+        };
+        rows.set(c, row);
+      }
+      row.cells[store.code] = { requested: r.qty, suggested, note: r.note, over: excess(r.qty, suggested) };
+    }
+    if (count) asked.push({ ...store, submittedAt: d?.submittedAt ?? null, items: count });
+  }
+
+  return { rows: [...rows.values()].map((r) => totalled(r, null)), stores: asked, unlisted };
+}
+
+/** The row's totals over the given stores (null = all stores that asked). */
+export function totalled(row: RequestRow, onlyStores: Set<string> | null): RequestRow {
+  let requested = 0;
+  let suggested = 0;
+  for (const [store, c] of Object.entries(row.cells)) {
+    if (onlyStores && !onlyStores.has(store)) continue;
+    requested += c.requested;
+    suggested += c.suggested;
+  }
+  return { ...row, requested, suggested, over: excess(requested, suggested) };
+}
+
+export type RequestFilters = {
+  brand: string;
+  vendor: string;
+  /** Store code ("" = all). */
+  store: string;
+  /** Store segment ("" = all). */
+  segment: string;
+  /** Item name, code or collection. */
+  search: string;
+  /** Only rows with a request or total over the suggestion. */
+  overOnly: boolean;
+};
+
+export const NO_REQUEST_FILTERS: RequestFilters = { brand: "", vendor: "", store: "", segment: "", search: "", overOnly: false };
+
+/**
+ * The stores and rows to show. A store or store-type filter keeps only those
+ * stores' columns, and the totals are worked out over them.
+ */
+export function filterRequests(c: Consolidated, f: RequestFilters): { rows: RequestRow[]; stores: RequestStore[] } {
+  const stores = c.stores.filter((s) => (!f.store || s.code === f.store) && (!f.segment || s.segment === f.segment));
+  const keep = f.store || f.segment ? new Set(stores.map((s) => s.code)) : null;
+  const q = f.search.trim().toLowerCase();
+  const rows: RequestRow[] = [];
+  for (const r of c.rows) {
+    if (f.brand && r.brand !== f.brand) continue;
+    if (f.vendor && r.vendor !== f.vendor) continue;
+    if (q && !`${r.name} ${r.code} ${r.collection}`.toLowerCase().includes(q)) continue;
+    const t = keep ? totalled(r, keep) : r;
+    if (t.requested <= 0) continue;
+    if (f.overOnly && t.over === null && !stores.some((s) => t.cells[s.code]?.over != null)) continue;
+    rows.push(t);
+  }
+  return { rows: sortByCollection(rows), stores };
+}
+
+/** Items of one collection together (collections A→Z, then items without one), biggest request first within. */
+export function sortByCollection(rows: RequestRow[]): RequestRow[] {
+  return [...rows].sort((a, b) => {
+    if (!a.collection !== !b.collection) return a.collection ? -1 : 1;
+    return a.collection.localeCompare(b.collection) || b.requested - a.requested || a.name.localeCompare(b.name);
+  });
+}
+
+const csvCell = (v: string | number) => {
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/** The table as CSV (opens in Excel): one row per item, a requested and a reason column per store. */
+export function requestsCsv(rows: RequestRow[], stores: RequestStore[]): string {
+  const head = ["Brand", "Vendor", "Collection", "Item code", "Item", "Suggested", "Requested", "Over by"];
+  for (const s of stores) head.push(`${s.code} ${s.name}`, `${s.code} reason`);
+  const lines = [head.map(csvCell).join(",")];
+  for (const r of rows) {
+    const cells: (string | number)[] = [r.brand, r.vendor, r.collection, r.code, r.name, r.suggested, r.requested, r.over ?? ""];
+    for (const s of stores) {
+      const c = r.cells[s.code];
+      cells.push(c ? c.requested : "", c?.note ?? "");
+    }
+    lines.push(cells.map(csvCell).join(","));
+  }
+  // The byte-order mark makes Excel read the file as UTF-8.
+  return "﻿" + lines.join("\r\n");
+}
