@@ -201,6 +201,36 @@ export function excess(requested: number, suggested: number): number | null {
   return null;
 }
 
+// ---------- warehouse first (owner, 13 Dec 2026) ----------
+
+export type RequestSplit = {
+  /** What the store needs (the qty it typed). */
+  need: number;
+  /** The part the warehouse can cover: the store gets it by transfer. */
+  fromWarehouse: number;
+  /** Only the rest goes to Commercial. */
+  toCommercial: number;
+  /** The suggestion minus what the warehouse can cover: what Commercial is expected to get. */
+  commercialSuggested: number;
+  /** Units above commercialSuggested when over the limit (see excess), else null. */
+  over: number | null;
+};
+
+/**
+ * A store asks Commercial only for what the warehouse can't cover (owner: "only
+ * place the order to commercial if the stock is not available in warehouse").
+ * Each store is compared with the whole warehouse stock of the item. With no
+ * warehouse estimate (null) everything goes to Commercial.
+ */
+export function splitRequest(need: number, suggested: number, warehouseStock: number | null): RequestSplit {
+  const wh = warehouseStock === null ? 0 : Math.max(0, warehouseStock);
+  const n = Math.max(0, need);
+  const fromWarehouse = Math.min(n, wh);
+  const toCommercial = n - fromWarehouse;
+  const commercialSuggested = Math.max(0, suggested - wh);
+  return { need: n, fromWarehouse, toCommercial, commercialSuggested, over: excess(toCommercial, commercialSuggested) };
+}
+
 // ---------- requests saved per store ----------
 
 export type DemandRequest = { qty: number; note: string; updatedAt: string };

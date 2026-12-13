@@ -5,7 +5,7 @@
 // made in one place shows in the other.
 
 import { useState } from "react";
-import { excess, type DemandLine } from "@/lib/store-demand";
+import { splitRequest, type DemandLine } from "@/lib/store-demand";
 import { setRequest } from "@/lib/store";
 
 /** A typed qty as a whole number of units, 0 or more. */
@@ -29,7 +29,9 @@ export function useRequestEditor(store: string, line: DemandLine, request?: { qt
   const [qtyText, setQtyText] = useDraft(savedQty ? String(savedQty) : "");
   const [note, setNote] = useDraft(savedNote);
   const qty = toQty(qtyText);
-  const over = excess(qty, line.suggested);
+  // Warehouse first: only what the warehouse can't cover goes to Commercial.
+  const split = splitRequest(qty, line.suggested, line.warehouseStock);
+  const over = split.over;
   const save = (nextQty: number, nextNote: string) => setRequest(store, line.code, nextQty, nextNote);
 
   const qtyInput = (
@@ -49,7 +51,24 @@ export function useRequestEditor(store: string, line: DemandLine, request?: { qt
       className={`w-24 rounded-md border px-2 py-1 text-right tabular-nums ${over !== null ? "border-red-400 text-red-800" : "border-zinc-300"}`}
     />
   );
-  const overText = over !== null && <span className="mt-0.5 block text-xs text-red-700">+{num(over)} over</span>;
+  const overText = (
+    <>
+      {qty > 0 && line.warehouseStock !== null && (
+        <span className="mt-0.5 block whitespace-nowrap text-xs text-zinc-500" title="The warehouse covers what it can; only the rest goes to Commercial">
+          {split.toCommercial === 0 ? (
+            <span className="font-medium text-emerald-700">Available in warehouse</span>
+          ) : split.fromWarehouse > 0 ? (
+            <>
+              {num(split.fromWarehouse)} warehouse · <span className="font-medium text-violet-800">{num(split.toCommercial)} to Commercial</span>
+            </>
+          ) : (
+            <span className="font-medium text-violet-800">All to Commercial</span>
+          )}
+        </span>
+      )}
+      {over !== null && <span className="mt-0.5 block text-xs text-red-700">+{num(over)} over</span>}
+    </>
+  );
   const noteInput = (
     <input
       value={note}
@@ -65,5 +84,5 @@ export function useRequestEditor(store: string, line: DemandLine, request?: { qt
       className={`w-full min-w-48 rounded-md border px-2 py-1 disabled:bg-zinc-50 ${over !== null && !note.trim() ? "border-red-400" : "border-zinc-300"}`}
     />
   );
-  return { qty, over, qtyInput, overText, noteInput };
+  return { qty, over, split, qtyInput, overText, noteInput };
 }

@@ -183,3 +183,17 @@ test("column filters: item text, chosen vendors, stock choice and min / max, all
   assert.equal(codes({ stockMin: 10, stockMax: 500 }), "C2,C3");
   assert.equal(codes({ item: "mug", vendors: ["Vendor B"], stock: "low" }), "C2");
 });
+
+test("warehouse first: the store asks Commercial only for what the warehouse can't cover", async () => {
+  const { splitRequest } = await import("./store-demand.ts");
+  // Needs 100, warehouse has 30: 30 by transfer, 70 to Commercial; suggestion 90 → 60 for Commercial.
+  assert.deepEqual(splitRequest(100, 90, 30), { need: 100, fromWarehouse: 30, toCommercial: 70, commercialSuggested: 60, over: null });
+  // Warehouse covers it all: nothing to Commercial, never "over".
+  assert.deepEqual(splitRequest(50, 10, 80), { need: 50, fromWarehouse: 50, toCommercial: 0, commercialSuggested: 0, over: null });
+  // Warehouse covers the suggestion but not the need: everything sent to Commercial is above its (0) suggestion.
+  assert.equal(splitRequest(100, 40, 60).over, 40);
+  // More than 20% above Commercial's part is excess: 100 - 20 = 80 vs 50 - 20 = 30.
+  assert.equal(splitRequest(100, 50, 20).over, 50);
+  // No warehouse estimate: everything goes to Commercial.
+  assert.deepEqual(splitRequest(40, 40, null), { need: 40, fromWarehouse: 0, toCommercial: 40, commercialSuggested: 40, over: null });
+});
