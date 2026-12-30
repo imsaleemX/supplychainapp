@@ -3,15 +3,15 @@
 // Browser storage shared by every page: the uploaded Excel data and the
 // planning settings. Saved in localStorage, so it stays after a reload.
 
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import readXlsxFile from "read-excel-file/browser";
 import type { Item } from "./cover.ts";
 import { withRecentSales, type BrandMonths } from "./recent-sales.ts";
 import { brandsOf, packItems, readWorkbook, unpackItems, type Workbook } from "./workbook.ts";
-import type { FullData, Store, StoreBrandQty, StoreMonths } from "./stores.ts";
-import { parseDemand, withoutRequests, withRequest, type AllDemand } from "./store-demand.ts";
+import type { FullData, Store, StoreBrandQty, StoreMonths, StoreView } from "./stores.ts";
+import { parseDemand, withoutRequests, withRequest, type AllDemand, type DemandChange } from "./store-demand.ts";
 import { createStore } from "./create-store.ts";
-import { isCommercial, loadDataset, loadShared, saveDatasets, saveShared, sharedEnabled, sharedErrorStore, whenSessionKnown } from "./shared.ts";
+import { isCommercial, loadDataset, loadDemand, loadShared, saveDatasets, saveDemandChange, saveShared, sharedEnabled, sharedErrorStore, whenSessionKnown } from "./shared.ts";
 
 export { sharedEnabled };
 import { parseDrafts, type DraftLine, type Drafts } from "./drafts.ts";
@@ -61,6 +61,7 @@ type RawState =
       stores?: Store[];
       storeBrandQty?: StoreBrandQty | null;
       storeMonths?: StoreMonths | null;
+      whShare?: number | null;
       meta: DataMeta;
       error?: string;
     };
@@ -83,6 +84,8 @@ export type DataState =
       storeBrandQty: StoreBrandQty | null;
       /** 2026 units per store per month, when the file has the monthly unit sheet. */
       storeMonths: StoreMonths | null;
+      /** The warehouses' share of all stock, when the server worked it out (store logins); else undefined. */
+      whShare?: number | null;
       error?: string;
     };
 
@@ -143,8 +146,28 @@ type FullPayload = Pick<FullData, "items" | "brandMonths"> & Partial<Omit<FullDa
 async function loadSaved() {
   try {
     if (sharedEnabled) {
-      // Shared data: only the commercial team reads the full file.
+      // Shared data: only the commercial team reads the full file. A store
+      // gets its own view, with the settings its suggestions need.
       const session = await whenSessionKnown();
+      if (session.status === "signed-in" && session.user.role === "store") {
+        const view = await loadDataset<StoreView>("store");
+        if (!view) {
+          dataStore.set({ status: "empty" });
+          return;
+        }
+        const { items, brandMonths, stores, storeBrandQty, whShare, planning } = view.payload;
+        settingsStore.set(parseSettings(planning));
+        dataStore.set({
+          status: "ready",
+          items: unpackItems(items),
+          brandMonths,
+          stores,
+          storeBrandQty,
+          whShare,
+          meta: { label: view.label, uploadDate: view.uploadDate },
+        });
+        return;
+      }
       const saved = isCommercial(session) ? await loadDataset<FullPayload>("full") : null;
       dataStore.set(
         saved
@@ -285,6 +308,7 @@ export function useData({ allBrands = false }: { allBrands?: boolean } = {}): Da
       stores: raw.stores ?? [],
       storeBrandQty: raw.storeBrandQty ?? null,
       storeMonths: raw.storeMonths ?? null,
+      whShare: raw.whShare,
       error: raw.error,
     };
   }, [raw, all, brand, brands]);
@@ -520,13 +544,17 @@ export function setOrderStatus(id: string, status: Order["status"]) {
   orders.change((all) => withStatus(all, id, status, todayIso()));
 }
 
-// ---------- store demand (issue #39), kept in this browser for now ----------
+// ---------- store demand (issue #39): in this browser, or in the shared database when it is on ----------
 
 const KEY_DEMAND = "store-demand:requests";
 const KEY_DEMAND_STORE = "store-demand:store";
 const NO_DEMAND: AllDemand = {};
 
 const demandStore = createStore<AllDemand>(NO_DEMAND, () => {
+  if (sharedEnabled) {
+    refreshDemand();
+    return;
+  }
   try {
     const saved = localStorage.getItem(KEY_DEMAND);
     if (saved) demandStore.set(parseDemand(JSON.parse(saved)));
@@ -535,36 +563,86 @@ const demandStore = createStore<AllDemand>(NO_DEMAND, () => {
   }
 });
 
-function saveDemand(next: AllDemand) {
+// With the shared database, loads and saves go one at a time, in order.
+let demandQueue: Promise<void> = Promise.resolve();
+let demandWaiting = 0;
+/** How many saves failed: a submit clicked before a failed save must not go through. */
+let demandFailures = 0;
+
+function enqueueDemand(job: () => Promise<void>) {
+  demandWaiting++;
+  demandQueue = demandQueue
+    .then(job)
+    .catch(() => sharedErrorStore.set("Something went wrong with the store requests. Reload the page and try again."))
+    .finally(() => {
+      demandWaiting--;
+    });
+}
+
+/** Loads the latest requests from the shared database (does nothing without it). */
+export function refreshDemand() {
+  if (!sharedEnabled) return;
+  enqueueDemand(async () => {
+    if ((await whenSessionKnown()).status !== "signed-in") return;
+    const saved = await loadDemand();
+    // Not while a change is waiting: it would disappear from the screen for a moment.
+    if (saved !== null && demandWaiting === 1) demandStore.set(parseDemand(saved));
+  });
+}
+
+/** Shows a change at once and saves it: in this browser, or in the shared database. */
+function changeDemand(next: AllDemand, store: string, change: DemandChange) {
   demandStore.set(next);
-  try {
-    localStorage.setItem(KEY_DEMAND, JSON.stringify(next));
-  } catch {
-    // Storage full or blocked: the change still applies until the page is closed.
+  if (!sharedEnabled) {
+    try {
+      localStorage.setItem(KEY_DEMAND, JSON.stringify(next));
+    } catch {
+      // Storage full or blocked: the change still applies until the page is closed.
+    }
+    return;
   }
+  const failuresBefore = demandFailures;
+  enqueueDemand(async () => {
+    if (change.action === "submit" && demandFailures !== failuresBefore) {
+      sharedErrorStore.set("Your demand was not submitted: an earlier change could not be saved. Check your quantities and submit again.");
+      refreshDemand();
+      return;
+    }
+    if (await saveDemandChange(store, change)) return;
+    demandFailures++;
+    // Show what is really saved, not the change that failed.
+    refreshDemand();
+  });
 }
 
 export function useDemand(): AllDemand {
+  // Shared: fetch again when the page opens or gets the focus back, so other people's changes show.
+  useEffect(() => {
+    if (!sharedEnabled) return;
+    refreshDemand();
+    window.addEventListener("focus", refreshDemand);
+    return () => window.removeEventListener("focus", refreshDemand);
+  }, []);
   return useSyncExternalStore(demandStore.subscribe, demandStore.get, () => NO_DEMAND);
 }
 
 /** Sets a store's requested qty for an item (0 removes it). */
 export function setRequest(store: string, code: string, qty: number, note: string) {
   demandStore.load();
-  saveDemand(withRequest(demandStore.get(), store, code, qty, note, new Date().toISOString()));
+  changeDemand(withRequest(demandStore.get(), store, code, qty, note, new Date().toISOString()), store, { action: "set", code, qty, note });
 }
 
 /** Removes a store's requests for items that are no longer in the file. */
 export function removeRequests(store: string, codes: string[]) {
   demandStore.load();
-  saveDemand(withoutRequests(demandStore.get(), store, codes));
+  changeDemand(withoutRequests(demandStore.get(), store, codes), store, { action: "remove", codes });
 }
 
 /** Marks a store's demand as submitted to the commercial team. */
 export function submitDemand(store: string) {
   demandStore.load();
   const all = demandStore.get();
-  saveDemand({ ...all, [store]: { requests: all[store]?.requests ?? {}, submittedAt: new Date().toISOString() } });
+  changeDemand({ ...all, [store]: { requests: all[store]?.requests ?? {}, submittedAt: new Date().toISOString() } }, store, { action: "submit" });
 }
 
 /** The store chosen on the store page (remembered in this browser). */

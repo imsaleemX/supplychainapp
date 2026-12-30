@@ -4,6 +4,7 @@
 // the browser, as before.
 
 import { createStore } from "./create-store.ts";
+import type { DemandChange } from "./store-demand.ts";
 
 /** True when the app saves to the shared database and needs a login (set in next.config.ts). */
 export const sharedEnabled = process.env.NEXT_PUBLIC_SHARED_DB === "1";
@@ -113,6 +114,18 @@ export function loadDataset<T>(kind: "full" | "store"): Promise<Dataset<T> | nul
 export async function saveDatasets(label: string, uploadDate: string, full: unknown, stores: unknown): Promise<string | null> {
   const ok = await call<{ ok: true }>("save the file for everyone", "/api/data", putJson({ label, uploadDate, full, stores }));
   return ok ? null : sharedErrorStore.get();
+}
+
+// ---------- store requests ----------
+
+/** Every store's requests for the commercial team, or the store's own. Null when they could not be loaded. */
+export function loadDemand(): Promise<unknown> {
+  return call<unknown>("load the store requests", "/api/demand");
+}
+
+/** Saves one change to a store's requests. Returns false when it was not saved (the top bar says why). */
+export async function saveDemandChange(store: string, change: DemandChange): Promise<boolean> {
+  return (await call("save the store request", "/api/demand", putJson({ store, change }))) !== null;
 }
 
 // ---------- shared team data (settings, drafts, orders) ----------

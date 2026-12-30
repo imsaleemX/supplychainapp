@@ -7,12 +7,13 @@
 //   sessions       who is signed in (a random token kept in a browser cookie)
 //   datasets       the latest upload: kind 'full' (commercial) and 'store' (no costs)
 //   shared_state   settings, open orders and order drafts of the commercial team
-//   demand_rounds, demand_lines   store demand (used from issue #39)
+//   demand_rounds, demand_lines, demand_submissions   what each store asks for, and when it submitted
 
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import type { AllDemand, DemandChange } from "./store-demand.ts";
 
 export type Role = "commercial" | "store";
 export type User = { id: number; email: string; role: Role; storeCode: string | null; name: string | null };
@@ -74,6 +75,13 @@ function migrate(db: DatabaseSync) {
       updated_at TEXT NOT NULL,
       updated_by INTEGER REFERENCES users (id) ON DELETE SET NULL,
       PRIMARY KEY (round_id, store_code, item_code)
+    );
+    CREATE TABLE IF NOT EXISTS demand_submissions (
+      round_id INTEGER NOT NULL REFERENCES demand_rounds (id) ON DELETE CASCADE,
+      store_code TEXT NOT NULL,
+      submitted_at TEXT NOT NULL,
+      submitted_by INTEGER REFERENCES users (id) ON DELETE SET NULL,
+      PRIMARY KEY (round_id, store_code)
     );
   `);
 }
@@ -197,4 +205,59 @@ export function putShared(db: DatabaseSync, userId: number, key: string, value: 
     `INSERT INTO shared_state (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
      ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
   ).run(key, JSON.stringify(value), new Date().toISOString(), userId);
+}
+
+// ---------- store demand ----------
+
+/** The round stores are filling in now (made the first time it is needed). */
+function openRound(db: DatabaseSync): number {
+  const row = db.prepare("SELECT id FROM demand_rounds WHERE status = 'open' ORDER BY id DESC LIMIT 1").get() as { id: number } | undefined;
+  if (row) return row.id;
+  return Number(db.prepare("INSERT INTO demand_rounds (name, created_at) VALUES ('Current', ?)").run(new Date().toISOString()).lastInsertRowid);
+}
+
+/** The saved requests: of one store, or of every store (null). */
+export function getDemand(db: DatabaseSync, storeCode: string | null): AllDemand {
+  const round = openRound(db);
+  const out: AllDemand = {};
+  const of = (store: string) => (out[store] ??= { requests: {}, submittedAt: null });
+  const lines = db
+    .prepare("SELECT store_code, item_code, qty, note, updated_at FROM demand_lines WHERE round_id = ? AND (? IS NULL OR store_code = ?)")
+    .all(round, storeCode, storeCode) as { store_code: string; item_code: string; qty: number; note: string | null; updated_at: string }[];
+  for (const l of lines) of(l.store_code).requests[l.item_code] = { qty: l.qty, note: l.note ?? "", updatedAt: l.updated_at };
+  const submitted = db
+    .prepare("SELECT store_code, submitted_at FROM demand_submissions WHERE round_id = ? AND (? IS NULL OR store_code = ?)")
+    .all(round, storeCode, storeCode) as { store_code: string; submitted_at: string }[];
+  for (const s of submitted) of(s.store_code).submittedAt = s.submitted_at;
+  return out;
+}
+
+/** Saves one change for one store. Changing a request re-opens a submitted demand. */
+export function changeDemand(db: DatabaseSync, userId: number, storeCode: string, change: DemandChange) {
+  const now = new Date().toISOString();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const round = openRound(db);
+    if (change.action === "submit") {
+      db.prepare(
+        `INSERT INTO demand_submissions (round_id, store_code, submitted_at, submitted_by) VALUES (?, ?, ?, ?)
+         ON CONFLICT (round_id, store_code) DO UPDATE SET submitted_at = excluded.submitted_at, submitted_by = excluded.submitted_by`,
+      ).run(round, storeCode, now, userId);
+    } else {
+      const remove = db.prepare("DELETE FROM demand_lines WHERE round_id = ? AND store_code = ? AND item_code = ?");
+      if (change.action === "remove") for (const code of change.codes) remove.run(round, storeCode, code);
+      else if (change.qty === 0) remove.run(round, storeCode, change.code);
+      else
+        db.prepare(
+          `INSERT INTO demand_lines (round_id, store_code, item_code, qty, note, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (round_id, store_code, item_code) DO UPDATE SET qty = excluded.qty, note = excluded.note,
+             updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+        ).run(round, storeCode, change.code, change.qty, change.note, now, userId);
+      db.prepare("DELETE FROM demand_submissions WHERE round_id = ? AND store_code = ?").run(round, storeCode);
+    }
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
 }

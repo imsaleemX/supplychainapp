@@ -197,3 +197,20 @@ test("warehouse first: the store asks Commercial only for what the warehouse can
   // No warehouse estimate: everything goes to Commercial.
   assert.deepEqual(splitRequest(40, 40, null), { need: 40, fromWarehouse: 0, toCommercial: 40, commercialSuggested: 40, over: null });
 });
+
+test("a change sent by a browser is refused unless it is well formed", async () => {
+  const { parseDemandChange } = await import("./store-demand.ts");
+  assert.deepEqual(parseDemandChange({ action: "set", code: "A1", qty: 5, note: "" }), { action: "set", code: "A1", qty: 5, note: "" });
+  assert.deepEqual(parseDemandChange({ action: "submit", extra: 1 }), { action: "submit" });
+  for (const bad of [
+    null,
+    { action: "set", code: "A1", qty: -1, note: "" },
+    { action: "set", code: "A1", qty: 2.5, note: "" },
+    { action: "set", code: "A1", qty: 2_000_000, note: "" },
+    { action: "set", code: "", qty: 1, note: "" },
+    { action: "remove", codes: "A1" },
+    { action: "drop" },
+  ]) {
+    assert.equal(parseDemandChange(bad), null);
+  }
+});

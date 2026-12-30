@@ -4,7 +4,8 @@
 // (estimated) sales, sales across all stores and warehouse stock, gets a
 // suggested qty, and enters the qty it wants. Requests above the suggestion
 // are highlighted. Quantities only: no costs or values.
-// Requests are kept in this browser until the shared database is turned on.
+// Requests are kept in this browser, or in the shared database when it is on.
+// A store login only sees and changes its own store.
 
 import { useMemo, useRef, useState } from "react";
 import { isoToDate, resolveDataDate } from "@/lib/settings";
@@ -36,6 +37,7 @@ import {
   useSettings,
 } from "@/lib/store";
 import { FilterButton, ItemFilter, StockFilter, VendorFilter } from "./column-filters";
+import { useSession } from "../app-shell";
 import ItemDetails from "./item-details";
 import { useRequestEditor } from "./request-editor";
 
@@ -52,7 +54,11 @@ export default function StorePage() {
   const data = useData({ allBrands: true });
   const settings = useSettings();
   const demand = useDemand();
-  const storeCode = useChosenStore();
+  const session = useSession();
+  // A store login is locked to its own store (the server checks this too).
+  const ownStore = session.status === "signed-in" && session.user.role === "store" ? session.user.storeCode : null;
+  const chosenCode = useChosenStore();
+  const storeCode = ownStore ?? chosenCode;
   const [windowWeeks, setWindowWeeks] = useState(13);
   const [search, setSearch] = useState("");
   const [brand, setBrand] = useState("");
@@ -89,7 +95,7 @@ export default function StorePage() {
               brandShares,
               date,
               windowWeeks,
-              warehouseShare(list),
+              ready.whShare !== undefined ? ready.whShare : warehouseShare(list),
               settings.growthPct / 100,
               seasonFactors(ready.brandMonths, settings.holyDates, date),
             )
@@ -108,11 +114,13 @@ export default function StorePage() {
   const mine = store ? demand[store.code] : undefined;
   const requests = mine?.requests ?? {};
 
-  if (sharedEnabled) {
-    return <Page>The store demand view runs with login switched off for now. Start the app without SHARED_DB=1.</Page>;
-  }
   if (data.status === "loading") return <Page>Loading…</Page>;
-  if (!ready) return <Page>No data loaded yet. Upload the Excel file on the Vendors page first.</Page>;
+  if (!ready) {
+    return <Page>{ownStore ? "No data loaded yet. The commercial team uploads the file first." : "No data loaded yet. Upload the Excel file on the Vendors page first."}</Page>;
+  }
+  if (ownStore && !store) {
+    return <Page>Your store ({ownStore}) is not in the uploaded file. Ask the commercial team to check your store code.</Page>;
+  }
   if (!stores.length) {
     return (
       <Page>
@@ -224,6 +232,7 @@ export default function StorePage() {
                 setBrand("");
                 setLimit(PAGE);
               }}
+              disabled={ownStore !== null}
               className={`w-80 rounded-md border px-2 py-1.5 ${store ? "border-violet-400 bg-violet-50 text-violet-900" : "border-zinc-300"}`}
             >
               <option value="">Choose your store</option>
@@ -289,7 +298,7 @@ export default function StorePage() {
             <Tile
               label="Status"
               value={mine?.submittedAt ? "Submitted" : totals.requested ? "Draft" : "Not started"}
-              sub={mine?.submittedAt ? new Date(mine.submittedAt).toLocaleString() : "saved in this browser as you type"}
+              sub={mine?.submittedAt ? new Date(mine.submittedAt).toLocaleString() : sharedEnabled ? "saved for the commercial team as you type" : "saved in this browser as you type"}
               tone={mine?.submittedAt ? "text-emerald-700" : undefined}
               hint="Go to your requests and the Submit button"
               onClick={() => {

@@ -24,7 +24,7 @@ function redirectFor(session: Session, path: string): string | null {
   if (session.status === "signed-out") return path === "/login" ? null : "/login";
   const role = session.user.role;
   if (path === "/login") return role === "store" ? "/store" : "/";
-  if (role === "store" && !path.startsWith("/store")) return "/store";
+  if (role === "store" && path !== "/store") return "/store";
   return null;
 }
 

@@ -5,6 +5,7 @@
 import type { Item } from "./cover.ts";
 import type { BrandMonths } from "./recent-sales.ts";
 import { packItems, unpackItems, type PackedItems } from "./workbook.ts";
+import type { AppSettings } from "./settings.ts";
 
 export type Store = {
   code: string;
@@ -313,5 +314,57 @@ export function checkUpload(
       storeMonths: cleanStoreMonths(f?.storeMonths),
     },
     store: makeStoreCopy(unpackItems(packed), cleanStores),
+  };
+}
+
+/** The key under which every other store's units are added up in a store's view. */
+const OTHER_STORES = "(other stores)";
+
+/** The settings a store's suggestions need, and nothing else. */
+export type StorePlanning = Pick<AppSettings, "growthPct" | "holyDates" | "dataDate">;
+
+/** What one store login gets: quantities only, and no other store's figures. */
+export type StoreView = {
+  items: PackedItems;
+  brandMonths: BrandMonths | null;
+  stores: Store[];
+  storeBrandQty: StoreBrandQty | null;
+  /** The warehouses' share of all stock, worked out from the full store list. */
+  whShare: number | null;
+  planning: StorePlanning;
+};
+
+/**
+ * Builds a store's view from the commercial file, so its suggestions come out
+ * the same as the commercial team's. Costs, values, GP and prices are left
+ * out, and the other stores' units are added up into one figure per brand.
+ */
+export function makeStoreView(
+  full: Pick<FullData, "items"> & Partial<FullData>,
+  storeCode: string,
+  settings: AppSettings,
+): StoreView {
+  const stores = full.stores ?? [];
+  const own = stores.filter((s) => s.code === storeCode).map(({ code, name, segment }) => ({ code, name, segment }));
+  let storeBrandQty: StoreBrandQty | null = null;
+  if (full.storeBrandQty) {
+    const others: Record<string, number> = {};
+    for (const [code, brands] of Object.entries(full.storeBrandQty)) {
+      if (code === storeCode) continue;
+      for (const [b, q] of Object.entries(brands)) if (q > 0) others[b] = (others[b] ?? 0) + q;
+    }
+    storeBrandQty = { [storeCode]: full.storeBrandQty[storeCode] ?? {}, [OTHER_STORES]: others };
+  }
+  const brandMonths =
+    full.brandMonths &&
+    Object.fromEntries(
+      Object.entries(full.brandMonths).map(([b, ms]) => [b, ms.map((m) => ({ month: m.month, qty: m.qty, value: 0, gp: null, asp: null }))]),
+    );
+  return {
+    ...makeStoreCopy(unpackItems(full.items), own),
+    brandMonths: brandMonths ?? null,
+    storeBrandQty,
+    whShare: warehouseShare(stores),
+    planning: { growthPct: settings.growthPct, holyDates: settings.holyDates, dataDate: settings.dataDate },
   };
 }
