@@ -274,3 +274,28 @@ export function withoutRequests(all: AllDemand, store: string, codes: string[]):
   for (const c of codes) delete requests[c];
   return { ...all, [store]: { requests, submittedAt: null } };
 }
+
+// ---------- one change sent to the shared database ----------
+
+/** The most units one request may ask for: stops a typing slip from being saved for everyone. */
+export const MAX_REQUEST_QTY = 1_000_000;
+
+export type DemandChange =
+  | { action: "set"; code: string; qty: number; note: string }
+  | { action: "remove"; codes: string[] }
+  | { action: "submit" };
+
+/** Reads a change sent by a browser. Null when it is not well formed. */
+export function parseDemandChange(raw: unknown): DemandChange | null {
+  if (!isObject(raw)) return null;
+  const isCode = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 100;
+  if (raw.action === "submit") return { action: "submit" };
+  if (raw.action === "remove") {
+    return Array.isArray(raw.codes) && raw.codes.every(isCode) ? { action: "remove", codes: raw.codes } : null;
+  }
+  if (raw.action !== "set" || !isCode(raw.code)) return null;
+  const { qty } = raw;
+  if (typeof qty !== "number" || !Number.isSafeInteger(qty) || qty < 0 || qty > MAX_REQUEST_QTY) return null;
+  if (typeof raw.note !== "string" || raw.note.length > 1000) return null;
+  return { action: "set", code: raw.code, qty, note: raw.note };
+}

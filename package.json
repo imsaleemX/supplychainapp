@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "shared": "SHARED_DB=1 next build && SHARED_DB=1 next start",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

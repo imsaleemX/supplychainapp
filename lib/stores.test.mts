@@ -164,3 +164,23 @@ test("the commercial copy keeps the store figures (cleaned); the store copy stil
   assert.deepEqual(checked.full.storeMonths, { "101": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
   assert.deepEqual(checked.store.stores, [{ code: "101", name: "Store A", segment: "Mall" }]);
 });
+
+test("a store's view has no costs or other stores' figures, and gives the same share and warehouse split", async () => {
+  const { makeStoreView } = await import("./stores.ts");
+  const { packItems } = await import("./workbook.ts");
+  const { DEFAULT_APP_SETTINGS } = await import("./settings.ts");
+  const items = [{ code: "A1", name: "Sample", vendor: "V", brand: "Brand A", qty23: 1, qty24: 2, qty25: 3, qty26: 4, sales26: 987, stockQty: 6, unitCost: 654, stockValue: 321, salesCostMtd: 0, salesCost90: 0 }];
+  const stores = [
+    { code: "101", name: "Mine", segment: "Mall", sales26: 555, stockShare: 0.2 },
+    { code: "102", name: "Rival", segment: "Mall", sales26: 777, stockShare: 0.2 },
+    { code: "900", name: "Warehouse", segment: "WH", stockShare: 0.6 },
+  ];
+  const storeBrandQty = { "101": { "Brand A": 10 }, "102": { "Brand A": 25 }, "900": { "Brand A": 5 } };
+  const brandMonths = { "Brand A": [{ month: 1, qty: 40, value: 4321, gp: 0.7, asp: 99 }] };
+  const view = makeStoreView({ items: packItems(items), brandMonths, stores, storeBrandQty, storeMonths: null }, "101", { ...DEFAULT_APP_SETTINGS, growthPct: 10 });
+  assert.deepEqual(view.stores, [{ code: "101", name: "Mine", segment: "Mall" }]);
+  assert.deepEqual(storeShares(view.storeBrandQty!, "101"), storeShares(storeBrandQty, "101"));
+  assert.equal(view.whShare, warehouseShare(stores));
+  assert.equal(view.planning.growthPct, 10);
+  for (const secret of ["Rival", "102", "654", "321", "987", "4321", "555", "777", "0.7"]) assert.ok(!JSON.stringify(view).includes(secret), secret);
+});

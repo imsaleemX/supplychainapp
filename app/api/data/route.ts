@@ -1,11 +1,12 @@
 // The uploaded data (issue #38).
 // GET ?kind=full  → commercial only (costs, GP, vendors)
-// GET ?kind=store → any signed-in user (no costs)
+// GET ?kind=store → store logins: their own view (no costs, no other store's figures)
 // PUT             → commercial only: replaces both copies (the store copy is built here)
 
 import type { NextRequest } from "next/server";
-import { getDataset, saveDatasets } from "@/lib/db";
-import { checkUpload } from "@/lib/stores";
+import { getDataset, getShared, saveDatasets } from "@/lib/db";
+import { parseSettings } from "@/lib/settings";
+import { checkUpload, makeStoreView, type FullData } from "@/lib/stores";
 
 /** The real file is about 2 MB once packed; this leaves plenty of room. */
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
@@ -17,6 +18,13 @@ export function GET(request: NextRequest) {
   if (!user) return notSignedIn();
   const kind = request.nextUrl.searchParams.get("kind") === "store" ? "store" : "full";
   if (kind === "full" && user.role !== "commercial") return notAllowed();
+  if (user.role === "store") {
+    // Built from the full file here, so nothing else ever leaves the server.
+    const full = getDataset(db(), "full");
+    if (!full || !user.storeCode) return json(null);
+    const settings = parseSettings(getShared(db(), "planning:settings"));
+    return json({ ...full, payload: makeStoreView(full.payload as FullData, user.storeCode, settings) });
+  }
   return json(getDataset(db(), kind));
 }
 

@@ -4,7 +4,7 @@
 // for, per item, next to the system suggestion. Warehouse first: only what the
 // warehouse can't cover reaches Commercial. Requests and totals more than
 // 20% over the suggestion are highlighted with the excess.
-// Requests are kept in this browser until the shared database is turned on.
+// Requests are kept in this browser, or in the shared database when it is on.
 
 import { Fragment, useMemo, useState } from "react";
 import { isoToDate, resolveDataDate } from "@/lib/settings";
@@ -56,9 +56,6 @@ export default function RequestsView() {
     };
   }, [all]);
 
-  if (sharedEnabled) {
-    return <Page>The store requests view runs with login switched off for now. Start the app without SHARED_DB=1.</Page>;
-  }
   if (data.status === "loading") return <Page>Loading…</Page>;
   if (!ready) return <Page>No data loaded yet. Upload the Excel file on the Vendors page first.</Page>;
   if (!all || !shown) return <Page>The data date could not be worked out. Set it in Settings, or upload the Excel file again.</Page>;
@@ -146,10 +143,12 @@ export default function RequestsView() {
         </div>
       </header>
 
+      {!sharedEnabled && (
       <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
         Requests are saved in the browser where they were typed. This page shows the requests entered on this computer and browser, until the shared
         database is turned on.
       </p>
+      )}
 
       {all.stores.length === 0 ? (
         <p className="mt-8 text-sm text-zinc-600">
